@@ -33,6 +33,7 @@ struct EngineState {
 
 - (BOOL)startWithWidth:(int)width height:(int)height error:(NSError**)error {
     if (_running) return YES;
+    NSLog(@"MCPE_RENDER start width=%d height=%d", width, height);
     if (!WatchGLCreateContext(width, height)) {
         if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"软件渲染器初始化失败"}];
         return NO;
@@ -55,12 +56,15 @@ struct EngineState {
         @"mp_username": @"WatchPlayer"
     }];
     WatchGLBeginFrame();
+    NSLog(@"MCPE_RENDER before App::init");
     _engine.app->App::init(_engine.context);
+    NSLog(@"MCPE_RENDER after App::init");
     _engine.app->setSize(width, height);
     _userInputStatus = -1;
     _userInput = @[];
     _running = YES;
     [self setAudioEnabled:YES];
+    NSLog(@"MCPE_RENDER start finished");
     [[NSNotificationCenter defaultCenter] postNotificationName:MCPEWatchStateNotification object:nil];
     return YES;
 }
@@ -80,9 +84,28 @@ struct EngineState {
 - (CGImageRef)updateAndRender {
     if (!_running || !_engine.app) return nullptr;
     @autoreleasepool {
+        static uint64_t diagnosticFrame = 0;
+        BOOL shouldLog = diagnosticFrame < 3 || diagnosticFrame % 30 == 0;
+        NSTimeInterval started = NSDate.timeIntervalSinceReferenceDate;
+        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu before update screen=%d", (unsigned long long)diagnosticFrame, _engine.app->screen != nullptr);
         WatchGLBeginFrame();
         _engine.app->update();
-        if (!WatchGLEndFrame(_engine.pixels.data(), (int)_engine.pixels.size())) return nullptr;
+        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started);
+        if (!WatchGLEndFrame(_engine.pixels.data(), (int)_engine.pixels.size())) {
+            NSLog(@"MCPE_RENDER framebuffer copy failed");
+            return nullptr;
+        }
+        if (shouldLog) {
+            NSUInteger nonBlack = 0;
+            NSUInteger luminance = 0;
+            for (size_t i = 0; i < _engine.pixels.size(); i += 4) {
+                NSUInteger value = _engine.pixels[i] + _engine.pixels[i + 1] + _engine.pixels[i + 2];
+                luminance += value;
+                if (value != 0) nonBlack++;
+            }
+            NSLog(@"MCPE_RENDER frame=%llu pixels=%lu nonBlack=%lu luminance=%lu", (unsigned long long)diagnosticFrame, (unsigned long)(_engine.pixels.size() / 4), (unsigned long)nonBlack, (unsigned long)luminance);
+        }
+        diagnosticFrame++;
         CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
         NSData* data = [NSData dataWithBytes:_engine.pixels.data() length:_engine.pixels.size()];
         CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);

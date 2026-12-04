@@ -1,4 +1,5 @@
 import SwiftUI
+import Foundation
 
 struct WatchGameView: View {
     @StateObject private var controller = WatchGameController()
@@ -58,7 +59,11 @@ struct WatchGameView: View {
             }
         }
         .ignoresSafeArea()
-        .onAppear { controller.start() }
+        .onAppear {
+            NSLog("MCPE_UI onAppear")
+            controller.start()
+            NSLog("MCPE_UI controller.start returned")
+        }
         .sheet(item: $controller.activeDialog) { dialog in
             WatchDialogView(dialog: dialog, controller: controller)
         }
