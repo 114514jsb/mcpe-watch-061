@@ -1,4 +1,4 @@
-name: Build watchOS
+name: Build iPhone companion with embedded watchOS app
 
 on:
   workflow_dispatch:
@@ -23,45 +23,53 @@ jobs:
           xcrun --sdk watchos --show-sdk-version
           xcrun --sdk watchos --show-sdk-path
 
-      - name: Build unsigned watchOS app
+      - name: Build unsigned iPhone companion and embedded watchOS app
         run: |
           set -o pipefail
           mkdir -p build logs
           xcodebuild \
             -project project/watchos/MCPEWatch.xcodeproj \
-            -scheme MCPEWatch \
+            -scheme MCPECompanion \
             -configuration Release \
-            -destination 'generic/platform=watchOS' \
+            -destination 'generic/platform=iOS' \
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             DEVELOPMENT_TEAM= \
-            build 2>&1 | tee logs/xcodebuild.log
+            build 2>&1 | tee logs/companion-xcodebuild.log
 
-      - name: Package unsigned app and IPA
+      - name: Package unsigned companion app and IPA
         if: success()
         run: |
           set -euo pipefail
-          APP_PATH="$(find build/DerivedData/Build/Products -type d -name MCPEWatch.app -print -quit)"
-          if [ -z "$APP_PATH" ]; then
-            echo 'MCPEWatch.app was not produced' >&2
+          HOST_PATH="$(find build/DerivedData/Build/Products -type d -path '*Release-iphoneos/MCPECompanion.app' -print -quit)"
+          if [ -z "$HOST_PATH" ]; then
+            echo 'MCPECompanion.app was not produced' >&2
             exit 1
           fi
+          WATCH_PATH="$HOST_PATH/Watch/MCPEWatch.app"
+          if [ ! -x "$WATCH_PATH/MCPEWatch" ]; then
+            echo 'Embedded MCPEWatch.app was not produced' >&2
+            exit 1
+          fi
+          plutil -p "$HOST_PATH/Info.plist"
+          plutil -p "$WATCH_PATH/Info.plist"
           mkdir -p build/package/Payload
-          ditto "$APP_PATH" build/package/Payload/MCPEWatch.app
-          (cd build/package && zip -qry ../MCPEWatch-unsigned.ipa Payload)
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/MCPEWatch-unsigned-app.zip
-          echo "Built $APP_PATH"
-          file "$APP_PATH/MCPEWatch"
+          ditto "$HOST_PATH" build/package/Payload/MCPECompanion.app
+          (cd build/package && zip -qry ../MCPEWatchCompanion-unsigned.ipa Payload)
+          ditto -c -k --sequesterRsrc --keepParent "$HOST_PATH" build/MCPEWatchCompanion-unsigned-app.zip
+          echo "Built $HOST_PATH with embedded $WATCH_PATH"
+          file "$HOST_PATH/MCPECompanion"
+          file "$WATCH_PATH/MCPEWatch"
 
       - name: Upload build output and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MCPEWatch-cloud-build
+          name: MCPEWatchCompanion-cloud-build
           if-no-files-found: ignore
           retention-days: 14
           path: |
-            build/MCPEWatch-unsigned.ipa
-            build/MCPEWatch-unsigned-app.zip
+            build/MCPEWatchCompanion-unsigned.ipa
+            build/MCPEWatchCompanion-unsigned-app.zip
             logs/*.log

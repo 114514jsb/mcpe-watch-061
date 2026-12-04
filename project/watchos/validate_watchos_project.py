@@ -69,6 +69,33 @@ for config_id in config_list.buildConfigurations:
     require("PLATFORM_WATCHOS=1" in definitions,f"{config.name}: PLATFORM_WATCHOS is missing")
     for disabled in ("NO_NETWORK","NO_SOUND","DEMO_MODE"):
         require(disabled not in definitions,f"{config.name}: full feature disabled by {disabled}")
+    require(str(settings.get("INFOPLIST_KEY_WKCompanionAppBundleIdentifier",None))=="com.mcpe.watch061.companion",f"{config.name}: companion bundle identifier is missing")
+
+companion=project.get_target_by_name("MCPECompanion")
+require(companion is not None,"MCPECompanion target is missing")
+if companion is not None:
+    companion_sources=[];embedded_watch=False
+    for phase_id in companion.buildPhases:
+        phase=project.objects[phase_id]
+        if phase.isa=="PBXSourcesBuildPhase":
+            for build_id in phase.files:
+                ref=project.objects[project.objects[build_id].fileRef]
+                companion_sources.append(Path(str(getattr(ref,"path",""))).name)
+        if phase.isa=="PBXCopyFilesBuildPhase":
+            require(str(getattr(phase,"dstPath",""))=="$(CONTENTS_FOLDER_PATH)/Watch","Watch embed destination is not Contents/Watch")
+            require(str(getattr(phase,"dstSubfolderSpec",""))=="16","Watch embed phase must use the products directory")
+            for build_id in getattr(phase,"files",[]):
+                if str(project.objects[build_id].fileRef)==str(target.productReference):embedded_watch=True
+    require(companion_sources==["CompanionApp.swift"],f"Companion must compile only its empty SwiftUI host, got {companion_sources}")
+    require(embedded_watch,"MCPEWatch.app is not embedded in the iPhone companion")
+    dependency_targets=[str(project.objects[x].target) for x in companion.dependencies]
+    require(str(target.get_id()) in dependency_targets,"Companion has no target dependency on MCPEWatch")
+    companion_config_list=project.objects[companion.buildConfigurationList]
+    for config_id in companion_config_list.buildConfigurations:
+        settings=project.objects[config_id].buildSettings
+        require(str(settings.get("SDKROOT",None))=="iphoneos",f"Companion {config_id}: SDKROOT is not iphoneos")
+        require(str(settings.get("PRODUCT_BUNDLE_IDENTIFIER",None))=="com.mcpe.watch061.companion",f"Companion {config_id}: wrong bundle identifier")
+    checks["companion_sources"]=companion_sources;checks["embedded_watch_app"]=embedded_watch;checks["companion_bundle_id"]="com.mcpe.watch061.companion"
 
 header=(HERE/"MinecraftPEWatch/Renderer/GLES/gl.h").read_text(encoding="utf-8")
 renderer=(HERE/"MinecraftPEWatch/Renderer/WatchGLSoftware.cpp").read_text(encoding="utf-8")
