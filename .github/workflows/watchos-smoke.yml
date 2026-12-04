@@ -35,8 +35,10 @@ jobs:
       - name: Create and boot Watch simulator
         run: |
           set -euo pipefail
-          RUNTIME_ID="$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x.get("platform")=="watchOS" and x.get("isAvailable",True)]; assert r; print(r[-1]["identifier"])')"
-          DEVICE_TYPE="$(xcrun simctl list -j devicetypes | python3 -c 'import json,sys; d=[x for x in json.load(sys.stdin)["devicetypes"] if "Apple Watch Series" in x.get("name","")]; assert d; print(d[-1]["identifier"])')"
+          xcrun simctl list -j runtimes > build/runtimes.json
+          xcrun simctl list -j devicetypes > build/devicetypes.json
+          RUNTIME_ID="$(python3 -c 'import json; r=[x for x in json.load(open("build/runtimes.json"))["runtimes"] if x.get("platform")=="watchOS" and x.get("isAvailable",True)]; assert r; print(r[-1]["identifier"])')"
+          DEVICE_TYPE="$(python3 -c 'import json; rs=[x for x in json.load(open("build/runtimes.json"))["runtimes"] if x.get("platform")=="watchOS" and x.get("isAvailable",True)]; supported={x["identifier"] for x in rs[-1].get("supportedDeviceTypes",[])}; d=[x for x in json.load(open("build/devicetypes.json"))["devicetypes"] if x["identifier"] in supported and "Apple Watch Series" in x.get("name","")]; assert d; d.sort(key=lambda x:("Series 10" not in x["name"],x["name"])); print(d[0]["identifier"])')"
           UDID="$(xcrun simctl create MCPEWatchSmoke "$DEVICE_TYPE" "$RUNTIME_ID")"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
           xcrun simctl boot "$UDID"
@@ -82,5 +84,7 @@ jobs:
           retention-days: 14
           path: |
             build/MCPEWatch-simulator-app.zip
+            build/runtimes.json
+            build/devicetypes.json
             logs/*.log
             logs/crash-reports/*
