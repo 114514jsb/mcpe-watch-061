@@ -78,6 +78,20 @@ jobs:
             exit 1
           fi
 
+      - name: Verify rendered frames are not black
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path('logs/app-console.log').read_text(errors='replace')
+          counts = [int(x) for x in re.findall(r'MCPE_RENDER frame=\d+ pixels=\d+ nonBlack=(\d+)', text)]
+          if not counts:
+              raise SystemExit('No framebuffer diagnostics were produced')
+          if max(counts) <= 0:
+              raise SystemExit('App stayed alive but every rendered frame was black')
+          print(f'Visible framebuffer verified: maximum non-black pixels={max(counts)} across {len(counts)} samples')
+          PY
+
       - name: Upload simulator app and diagnostics
         if: always()
         uses: actions/upload-artifact@v4
