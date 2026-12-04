@@ -125,7 +125,7 @@ def main():
                 build = project.objects[build_id]
                 ref = project.objects[build.fileRef]
                 path = str(getattr(ref,"path",""))
-                if any(x in path for x in ("OpenAL.framework","OpenGLES.framework","UIKit.framework","QuartzCore.framework")):
+                if any(x in path for x in ("OpenAL.framework","OpenGLES.framework","UIKit.framework","QuartzCore.framework","AudioToolbox.framework")):
                     remove_from_phase(project,phase,build_id)
 
     os.chdir(HERE)

@@ -3,7 +3,6 @@
   "bundled_resources": 189,
   "frameworks": [
     "AVFoundation.framework",
-    "AudioToolbox.framework",
     "Foundation.framework",
     "CoreGraphics.framework",
     "WatchKit.framework",
