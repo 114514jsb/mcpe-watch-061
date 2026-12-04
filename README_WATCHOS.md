@@ -1,0 +1,114 @@
+# MCPE 0.6.1 — Apple Watch / watchOS 移植工程
+
+基于 [Kolyah35/minecraft-pe-0.6.1](https://gitea.sffempire.ru/Kolyah35/minecraft-pe-0.6.1) 制作的原生 watchOS App 源码工程。
+
+**当前交付是完整工作树、watchOS Xcode 工程和测试工具，不是已签名、可直接安装到手表的 `.app`。** 本次工作只有 Windows 环境，无法在这里执行 Apple SDK 编译、签名、watchOS 模拟器运行或真机验收；这些步骤需要 macOS 与 Xcode。
+
+目标设备：Apple Watch Series 6 或更新机型，watchOS 10 或更新版本。工程按保留生存/创造、声音、存档与 RakNet 联机的完整功能目标配置，没有使用 `NO_SOUND`、`NO_NETWORK` 或 `DEMO_MODE` 关闭功能。
+
+## 移植结构
+
+- 保留上游 C++ 世界生成、方块、实体、生存/创造、触控界面和 RakNet 网络代码。
+- 使用独立 SwiftUI `@main` App，不依赖 UIKit、iPhone 宿主 App 或远程投屏。
+- 新增纯 C++ CPU 软件光栅化器，模拟原引擎使用的 OpenGL ES 1 接口，输出 RGBA 帧给 SwiftUI `Image`。
+- 使用 `DragGesture` 处理菜单、挖掘和视角；独立方向键与跳跃键注入原引擎输入队列；数码表冠控制转向。
+- 新增 Foundation/CoreGraphics/ImageIO 资源与纹理加载、`NSUserDefaults` 设置、Documents 存档和 WatchKit 触觉反馈。
+- 保留原 OpenAL 声音调用，通过兼容层映射到 AVAudioEngine/AVAudioPlayerNode；统一重采样到 44.1 kHz 双声道浮点 PCM。
+- 使用 SwiftUI 对话框完成创建世界、世界名/种子、生存或创造、聊天、重命名和设置。
+
+watchOS 不支持本移植最初考虑过的 Metal 路线，因此最终工程不使用 Metal、SpriteKit、EAGL、UITouch、OpenGLES framework 或系统 OpenAL framework。
+
+## 在 Mac 上构建
+
+1. 将整个源码目录复制到 Mac，不要只复制 `project/watchos`，因为工程引用上级目录中的原引擎和资源。
+
+2. 安装包含 watchOS 10+ SDK 的 Xcode，并打开：
+
+   `project/watchos/MCPEWatch.xcodeproj`
+
+3. 选择 `MCPEWatch` scheme。在 target 的 **Signing & Capabilities** 中选择自己的开发团队；若团队下 bundle id 冲突，把 `com.mcpe.watch061` 改成自己的唯一标识。
+
+4. 选择 Apple Watch Series 6+ 模拟器，或与已配对 iPhone 连接的真机，然后 Build / Run。真机需要正常完成 Apple 代码签名与设备信任。
+
+5. 也可用命令行先做无签名编译检查：
+
+   ```sh
+   xcodebuild \
+     -project project/watchos/MCPEWatch.xcodeproj \
+     -scheme MCPEWatch \
+     -configuration Release \
+     -destination 'generic/platform=watchOS' \
+     CODE_SIGNING_ALLOWED=NO \
+     build
+   ```
+
+模拟器可把 `generic/platform=watchOS` 换成 `generic/platform=watchOS Simulator`。
+
+**尚未在 Apple SDK 下执行上述编译。静态工程验证通过不等于 Xcode 全量编译、链接和运行已经通过。**
+
+## 操作
+
+- 游戏画面：点击执行原 MCPE 触控操作，拖动控制挖掘或视角。
+- 屏幕方向键：移动；右侧 `跳`：跳跃。方向键使用单独 pointer id，目标是允许移动与视角操作并行。
+- 数码表冠：左右转向。
+- 菜单：直接使用原引擎触控菜单。
+- 世界创建、聊天、重命名和设置：由 watchOS 原生文本输入及表单承载。
+- 联机：保留 0.6.1 协议与 RakNet 源码，只应尝试兼容该旧版本协议的世界/服务端；不要假定能连接现行 Minecraft 服务端。
+
+## 已完成的验证
+
+在 Windows 上使用 Zig C++14 工具链实际编译并运行：
+
+- Release 优化构建：软件渲染器测试通过。
+- Debug 构建：软件渲染器测试通过。
+- 覆盖清屏与像素回读、基础三角形、VBO、纹理颜色调制和 display list。
+- 工程静态验证通过：379 个编译源文件、189 个游戏资源、所有引用路径存在。
+- 72 个声明的 GL 接口均找到实现。
+- `MCPEWatch` target 的 SDK 为 watchOS，部署版本为 10.0。
+- 目标链接 AVFoundation、AudioToolbox、Foundation、CoreGraphics、WatchKit 和 ImageIO；没有把 Metal、SpriteKit、UIKit、OpenGLES 或 OpenAL framework 链入该 target。
+
+验证结果见 `project/watchos/validation_report.json`。
+
+在 Windows 上重新运行：
+
+```powershell
+py -m pip install pbxproj ziglang
+pwsh -NoProfile -File project/watchos/run_tests.ps1
+```
+
+只重新生成工程：
+
+```powershell
+py -m pip install pbxproj
+python project/watchos/generate_watchos_project.py
+```
+
+打开 Xcode 不需要安装这两个 Python 包；它们只供生成器和验证器使用。
+
+## 主要文件
+
+- `src/client/renderer/gles.h`：新增 `PLATFORM_WATCHOS` 的本地 GL 头文件分支。
+- `project/watchos/MinecraftPEWatch/Renderer/WatchGLSoftware.cpp`：CPU 软件 OpenGL ES 1 子集。
+- `project/watchos/MinecraftPEWatch/AppPlatform_watchOS.mm`：资源、纹理、设置、存档和对话框平台层。
+- `project/watchos/MinecraftPEWatch/WatchEngineBridge.mm`：NinecraftApp 生命周期、帧生成和输入桥接。
+- `project/watchos/MinecraftPEWatch/WatchGameController.swift`：30 FPS Timer 与 SwiftUI 状态。
+- `project/watchos/MinecraftPEWatch/WatchGameView.swift`：游戏画面、方向键、表冠和原生对话框。
+- `project/watchos/MinecraftPEWatch/Audio/WatchOpenAL.mm`：OpenAL 子集到 AVFAudio 的兼容后端。
+- `project/watchos/tests/SoftwareRendererTests.cpp`：可独立运行的软件渲染器测试。
+- `project/watchos/generate_watchos_project.py`：Xcode 工程生成器。
+- `project/watchos/validate_watchos_project.py`：静态完整性检查。
+
+## 尚未验收的项目
+
+- 完整 MCPE、Objective-C++ 和 Swift 源码的 macOS/Xcode/watchOS SDK 编译与链接。
+- watchOS 模拟器及 Series 6+ 真机启动、长期运行、存档重载和性能/功耗。
+- 完整世界、实体、字体、雾、光照、半透明和 display list 组合的渲染正确性。
+- 两个 SwiftUI 手势区域在真机上的并发表现、D-pad 坐标、菜单命中与 30 FPS 可达性。
+- AVAudioEngine 后端的实际出声、循环、音高、空间衰减以及音频会话切换。
+- RakNet UDP 在 watchOS 沙盒和真实局域网中的发现、连接与稳定性。
+
+因此应把它视为**可继续在 Mac 上编译验收的移植源码工程**，而不是已证明可玩的最终手表安装包。
+
+## 来源与版权
+
+原项目及其中游戏代码、名称和素材的权利归各自权利人。本移植没有附带官方 Minecraft 安装包，也不代表 Mojang/Microsoft 官方产品。继续分发前请自行确认上游代码和游戏素材的授权条件。

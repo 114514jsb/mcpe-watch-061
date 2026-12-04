@@ -1,0 +1,6 @@
+#ifndef MCPE_WATCH_GLES_GLEXT_H
+#define MCPE_WATCH_GLES_GLEXT_H
+#include <GLES/gl.h>
+#define GL_DEPTH_ATTACHMENT 0x8D00
+#define GL_FRAMEBUFFER 0x8D40
+#endif

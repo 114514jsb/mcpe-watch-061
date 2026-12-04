@@ -1,0 +1,18 @@
+{
+  "compiled_sources": 379,
+  "bundled_resources": 189,
+  "frameworks": [
+    "AVFoundation.framework",
+    "AudioToolbox.framework",
+    "Foundation.framework",
+    "CoreGraphics.framework",
+    "WatchKit.framework",
+    "ImageIO.framework"
+  ],
+  "missing_paths": [],
+  "gl_prototypes": 72,
+  "gl_implementations": 72,
+  "missing_gl": [],
+  "status": "PASS",
+  "errors": []
+}
