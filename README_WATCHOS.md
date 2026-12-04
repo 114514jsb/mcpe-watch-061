@@ -2,7 +2,7 @@
 
 基于 [Kolyah35/minecraft-pe-0.6.1](https://gitea.sffempire.ru/Kolyah35/minecraft-pe-0.6.1) 制作的原生 watchOS App 源码工程。
 
-**当前交付是完整工作树、watchOS Xcode 工程和测试工具，不是已签名、可直接安装到手表的 `.app`。** 本次工作只有 Windows 环境，无法在这里执行 Apple SDK 编译、签名、watchOS 模拟器运行或真机验收；这些步骤需要 macOS 与 Xcode。
+**当前交付包含完整工作树、watchOS Xcode 工程、测试工具，以及已通过 GitHub Actions macOS/Xcode 编译和链接的未签名 `.app` / IPA。** IPA 没有 Apple 代码签名和 provisioning profile，不能直接安装到手表。watchOS 模拟器运行和真机验收仍未完成。
 
 目标设备：Apple Watch Series 6 或更新机型，watchOS 10 或更新版本。工程按保留生存/创造、声音、存档与 RakNet 联机的完整功能目标配置，没有使用 `NO_SOUND`、`NO_NETWORK` 或 `DEMO_MODE` 关闭功能。
 
@@ -44,7 +44,7 @@ watchOS 不支持本移植最初考虑过的 Metal 路线，因此最终工程�
 
 模拟器可把 `generic/platform=watchOS` 换成 `generic/platform=watchOS Simulator`。
 
-**尚未在 Apple SDK 下执行上述编译。静态工程验证通过不等于 Xcode 全量编译、链接和运行已经通过。**
+**GitHub Actions 已使用 macOS、Xcode 16.4 和 watchOS 11.5 SDK 成功完成 Release 编译与链接，部署目标为 watchOS 10.0。编译成功不等于模拟器或真机运行已经通过。**
 
 ## 操作
 
@@ -62,10 +62,18 @@ watchOS 不支持本移植最初考虑过的 Metal 路线，因此最终工程�
 - Release 优化构建：软件渲染器测试通过。
 - Debug 构建：软件渲染器测试通过。
 - 覆盖清屏与像素回读、基础三角形、VBO、纹理颜色调制和 display list。
-- 工程静态验证通过：379 个编译源文件、189 个游戏资源、所有引用路径存在。
+- 工程静态验证通过：364 个编译源文件、189 个游戏资源、所有引用路径存在。
 - 72 个声明的 GL 接口均找到实现。
 - `MCPEWatch` target 的 SDK 为 watchOS，部署版本为 10.0。
-- 目标链接 AVFoundation、AudioToolbox、Foundation、CoreGraphics、WatchKit 和 ImageIO；没有把 Metal、SpriteKit、UIKit、OpenGLES 或 OpenAL framework 链入该 target。
+- 目标链接 AVFoundation、Foundation、CoreGraphics、WatchKit 和 ImageIO；没有把 Metal、SpriteKit、UIKit、OpenGLES、OpenAL 或 AudioToolbox framework 链入该 target。
+
+macOS 云编译产物另已完成以下检查：
+
+- Release 全量编译与链接成功，生成 `MCPEWatch-unsigned-app.zip` 和 `MCPEWatch-unsigned.ipa`。
+- IPA 的 `DTPlatformName` 为 `watchos`，`MinimumOSVersion` 为 `10.0`，Bundle ID 为 `com.mcpe.watch061`。
+- 主 Mach-O 可执行文件为 5,730,384 字节，含 `arm64_32` 与 `arm64` 两个设备架构切片。
+- 包内有 108 个原游戏 m4a 音效文件。
+- 未包含 `_CodeSignature`，明确属于未签名开发构建，不能冒充可安装签名包。
 
 验证结果见 `project/watchos/validation_report.json`。
 
@@ -100,14 +108,13 @@ python project/watchos/generate_watchos_project.py
 
 ## 尚未验收的项目
 
-- 完整 MCPE、Objective-C++ 和 Swift 源码的 macOS/Xcode/watchOS SDK 编译与链接。
 - watchOS 模拟器及 Series 6+ 真机启动、长期运行、存档重载和性能/功耗。
 - 完整世界、实体、字体、雾、光照、半透明和 display list 组合的渲染正确性。
 - 两个 SwiftUI 手势区域在真机上的并发表现、D-pad 坐标、菜单命中与 30 FPS 可达性。
 - AVAudioEngine 后端的实际出声、循环、音高、空间衰减以及音频会话切换。
 - RakNet UDP 在 watchOS 沙盒和真实局域网中的发现、连接与稳定性。
 
-因此应把它视为**可继续在 Mac 上编译验收的移植源码工程**，而不是已证明可玩的最终手表安装包。
+因此当前产物是**已经通过 macOS/Xcode 编译链接、但仍未签名且未完成运行验收的 watchOS 开发构建**，不是已证明可玩的最终手表安装包。
 
 ## 来源与版权
 
