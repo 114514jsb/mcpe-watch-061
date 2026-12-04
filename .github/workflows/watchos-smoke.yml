@@ -108,3 +108,4 @@ jobs:
             logs/*.log
             logs/*.png
             logs/crash-reports/*
+            !logs/simulator-system.log
