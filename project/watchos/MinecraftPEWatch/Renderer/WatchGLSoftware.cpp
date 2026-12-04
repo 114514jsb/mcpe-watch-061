@@ -53,7 +53,7 @@ public:
  void resize(int w,int h){width=std::max(1,w);height=std::max(1,h);framebuffer.assign((size_t)width*height*4,0);depth.assign((size_t)width*height,1);for(size_t i=3;i<framebuffer.size();i+=4)framebuffer[i]=255;viewport[0]=viewport[1]=0;viewport[2]=width;viewport[3]=height;scissor[0]=scissor[1]=0;scissor[2]=width;scissor[3]=height;}
  Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
  std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
- void beginFrame(){invalidVertexReads=0;diagnosticFrame++;stageActive=stageDiagnostics&&diagnosticFrame==45;diagnosticTextures.clear();}
+ void beginFrame(){invalidVertexReads=0;diagnosticFrame++;stageActive=stageDiagnostics&&diagnosticFrame==60;diagnosticTextures.clear();}
  void stage(const char* name){if(!stageActive)return;size_t black=0,nearBlack=0;uint64_t checksum=0;for(size_t i=0;i<framebuffer.size();i+=4){unsigned int r=framebuffer[i],gr=framebuffer[i+1],b=framebuffer[i+2],m=std::max(r,std::max(gr,b));if(m==0)black++;if(m<10)nearBlack++;checksum=checksum*131+r*3+gr*5+b*7;}std::fprintf(stderr,"MCPE_STAGE frame=%llu stage=%s black=%zu nearBlack=%zu checksum=%llu texture=%u depthTest=%d depthMask=%d blend=%d alphaTest=%d\n",(unsigned long long)diagnosticFrame,name,black,nearBlack,(unsigned long long)checksum,boundTexture,caps[GL_DEPTH_TEST]?1:0,depthMask?1:0,caps[GL_BLEND]?1:0,caps[GL_ALPHA_TEST]?1:0);}
  int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());for(size_t i=3;i<framebuffer.size();i+=4)p[i]=255;return 1;}
 };
