@@ -37,7 +37,7 @@ struct EngineState {
     if (_running) return YES;
     NSLog(@"MCPE_RENDER start width=%d height=%d", width, height);
     if (!WatchGLCreateContext(width, height)) {
-        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"软件渲染器初始化失败"}];
+        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"Metal 渲染器初始化失败"}];
         return NO;
     }
     _renderWidth = width;

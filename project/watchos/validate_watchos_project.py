@@ -46,17 +46,17 @@ for phase_id in target.buildPhases:
         if phase.isa=="PBXSourcesBuildPhase":source_names.append(Path(path).name)
         else:resource_names.append(Path(path).name)
 
-required_sources={"WatchGLSoftware.cpp","WatchEngineBridge.mm","AppPlatform_watchOS.mm","WatchOpenAL.mm","MinecraftPEWatchApp.swift","WatchGameController.swift","WatchGameView.swift","NinecraftApp.cpp","SoundEngine.mm","SoundSystemAL.cpp"}
+required_sources={"WatchGLMetal.mm","WatchGLShaders.metal","WatchEngineBridge.mm","AppPlatform_watchOS.mm","WatchOpenAL.mm","MinecraftPEWatchApp.swift","WatchGameController.swift","WatchGameView.swift","NinecraftApp.cpp","SoundEngine.mm","SoundSystemAL.cpp"}
 for name in sorted(required_sources):require(source_names.count(name)==1,f"Expected one compiled {name}, got {source_names.count(name)}")
 for name in ("foliagecolor.png","grasscolor.png","sun.png","moon.png"):
     require(resource_names.count(name)==1,f"Required game resource is missing: {name}")
-for name in ("main.mm","minecraftpeAppDelegate.mm","EAGLView.m","AppPlatform_iOS.mm","WatchGameScene.swift","WatchGLRenderer.mm","WatchGLShaders.metal"):
+for name in ("main.mm","minecraftpeAppDelegate.mm","EAGLView.m","AppPlatform_iOS.mm","WatchGameScene.swift","WatchGLRenderer.mm","WatchGLSoftware.cpp"):
     require(name not in source_names,f"Obsolete source is still compiled: {name}")
 for name in source_names:
     require(not name.startswith("IASK"),f"Legacy iOS settings source is still compiled: {name}")
-for name in ("Metal.framework","SpriteKit.framework","OpenGLES.framework","OpenAL.framework","UIKit.framework","AudioToolbox.framework"):
+for name in ("SpriteKit.framework","OpenGLES.framework","OpenAL.framework","UIKit.framework","AudioToolbox.framework"):
     require(name not in frameworks,f"Unsupported framework is linked: {name}")
-for name in ("WatchKit.framework","AVFoundation.framework","Foundation.framework","CoreGraphics.framework","ImageIO.framework"):
+for name in ("WatchKit.framework","AVFoundation.framework","Foundation.framework","CoreGraphics.framework","ImageIO.framework","Metal.framework"):
     require(name in frameworks,f"Required framework is missing: {name}")
 require(not missing,"Missing source/resource paths: "+str(missing))
 require(len(resource_names)>=150,f"Too few bundled game resources: {len(resource_names)}")
@@ -101,7 +101,7 @@ if companion is not None:
     checks["companion_sources"]=companion_sources;checks["embedded_watch_app"]=embedded_watch;checks["companion_bundle_id"]="com.mcpe.watch061"
 
 header=(HERE/"MinecraftPEWatch/Renderer/GLES/gl.h").read_text(encoding="utf-8")
-renderer=(HERE/"MinecraftPEWatch/Renderer/WatchGLSoftware.cpp").read_text(encoding="utf-8")
+renderer=(HERE/"MinecraftPEWatch/Renderer/WatchGLMetal.mm").read_text(encoding="utf-8")
 prototypes=set(re.findall(r"^(?:void|GLuint|GLenum|const\s+GLubyte\s*\*)\s*(gl[A-Z]\w*)\s*\(",header,re.M))
 definitions=set(re.findall(r"(?:^|[};])\s*(?:void|GLuint|GLenum|const\s+GLubyte\s*\*)\s*(gl[A-Z]\w*)\s*\(",renderer))
 missing_gl=sorted(prototypes-definitions)

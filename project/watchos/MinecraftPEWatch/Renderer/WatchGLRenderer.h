@@ -10,7 +10,7 @@ extern "C" {
 int WatchGLCreateContext(int width, int height);
 void WatchGLResize(int width, int height);
 void WatchGLBeginFrame(void);
-// Copies the software-rendered RGBA8 image into pixels.
+// Copies the Metal-rendered RGBA8 image into pixels.
 // Returns 1 on success. pixels must contain at least width * height * 4 bytes.
 int WatchGLEndFrame(uint8_t* pixels, int byteCount);
 void WatchGLDestroyContext(void);

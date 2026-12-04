@@ -1,12 +1,13 @@
 {
-  "compiled_sources": 364,
-  "bundled_resources": 191,
+  "compiled_sources": 365,
+  "bundled_resources": 201,
   "frameworks": [
     "AVFoundation.framework",
     "Foundation.framework",
     "CoreGraphics.framework",
     "WatchKit.framework",
-    "ImageIO.framework"
+    "ImageIO.framework",
+    "Metal.framework"
   ],
   "missing_paths": [],
   "companion_sources": [
