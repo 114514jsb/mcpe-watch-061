@@ -68,29 +68,15 @@ struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1
 
 // Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
 // Only alpha test lives here; lighting, fog and projection are baked on the CPU.
-// mcpeAlphaFunc is a GLenum constant, mcpeAlphaRef the glAlphaFunc reference value.
 //
-// The alpha compared is the texture's own alpha, read from _surface.diffuse. Using
-// _output.color.a instead compared the post-blend alpha, which made every fragment fail the
-// test and hid all geometry.
+// Custom uniforms follow Apple's documented form (`uniform float name = default;`), not the
+// `#pragma arguments` block: with that block every material using the modifier failed to build
+// and no geometry was drawn at all. The game only ever calls glAlphaFunc(GL_GREATER, 0.1), so
+// that comparison is what the modifier implements.
 static NSString* const kAlphaTestModifier=
-    @"#pragma arguments\n"
-    @"float mcpeAlphaRef;\n"
-    @"int mcpeAlphaFunc;\n"
-    @"int mcpeAlphaTest;\n"
+    @"uniform float mcpeAlphaRef = 0.1;\n"
     @"#pragma body\n"
-    @"if (mcpeAlphaTest != 0) {\n"
-    @"    float a = _surface.diffuse.a;\n"
-    @"    bool keep = true;\n"
-    @"    if (mcpeAlphaFunc == 0x0200) keep = false;\n"
-    @"    else if (mcpeAlphaFunc == 0x0201) keep = a < mcpeAlphaRef;\n"
-    @"    else if (mcpeAlphaFunc == 0x0202) keep = abs(a - mcpeAlphaRef) < 0.00001;\n"
-    @"    else if (mcpeAlphaFunc == 0x0203) keep = a <= mcpeAlphaRef;\n"
-    @"    else if (mcpeAlphaFunc == 0x0204) keep = a > mcpeAlphaRef;\n"
-    @"    else if (mcpeAlphaFunc == 0x0205) keep = abs(a - mcpeAlphaRef) >= 0.00001;\n"
-    @"    else if (mcpeAlphaFunc == 0x0206) keep = a >= mcpeAlphaRef;\n"
-    @"    if (!keep) discard_fragment();\n"
-    @"}\n";
+    @"if (_surface.diffuse.a <= mcpeAlphaRef) discard_fragment();\n";
 
 class Context{
 public:
@@ -277,12 +263,8 @@ public:
         // MCPE_ALPHA_TEST_DISABLE is an env escape hatch to confirm whether a modifier failure
         // is what hides geometry; it is not meant for normal use.
         static BOOL modifierDisabled=[[NSProcessInfo processInfo] environment][@"MCPE_ALPHA_TEST_DISABLE"]!=nil;
-        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS&&!modifierDisabled){
+        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS&&!modifierDisabled)
             material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:kAlphaTestModifier};
-            [material setValue:@(alphaRef) forKey:@"mcpeAlphaRef"];
-            [material setValue:@((int)alphaFunc) forKey:@"mcpeAlphaFunc"];
-            [material setValue:@(1) forKey:@"mcpeAlphaTest"];
-        }
         return material;
     }
 
