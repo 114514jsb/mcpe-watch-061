@@ -54,12 +54,11 @@ jobs:
           fi
           xcrun simctl install "$UDID" "$APP_PATH"
           # simctl only forwards env vars to the app with the SIMCTL_CHILD_ prefix.
-          # The probe and alpha-test escape hatch proved the host renders geometry: the alpha-test
-          # modifier was comparing post-blend alpha and discarding every fragment. Both are fixed,
-          # so the run now exercises the real render path. simctl only forwards env vars to the app
-          # with the SIMCTL_CHILD_ prefix, so these stay available for future diagnosis.
-          if [ -n "${MCPE_SMOKE_PROBE:-}" ]; then export SIMCTL_CHILD_MCPE_SCENE_PROBE=1; fi
-          if [ -n "${MCPE_SMOKE_NO_ALPHA:-}" ]; then export SIMCTL_CHILD_MCPE_ALPHA_TEST_DISABLE=1; fi
+          # Isolation run: only the probe is enabled. The shader modifier is already gone from the
+          # code, so this separates the two variables that were confounded in run 47366767284 -
+          # whether the probe quad alone makes SceneKit render, or whether geometry appears
+          # without any custom shader. simctl only forwards env vars with the SIMCTL_CHILD_ prefix.
+          export SIMCTL_CHILD_MCPE_SCENE_PROBE=1
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
