@@ -1,15 +1,21 @@
 {
-  "compiled_sources": 379,
-  "bundled_resources": 189,
+  "compiled_sources": 365,
+  "bundled_resources": 201,
   "frameworks": [
     "AVFoundation.framework",
-    "AudioToolbox.framework",
     "Foundation.framework",
     "CoreGraphics.framework",
     "WatchKit.framework",
-    "ImageIO.framework"
+    "ImageIO.framework",
+    "SpriteKit.framework",
+    "SceneKit.framework"
   ],
   "missing_paths": [],
+  "companion_sources": [
+    "CompanionApp.swift"
+  ],
+  "embedded_watch_app": true,
+  "companion_bundle_id": "com.mcpe.watch061",
   "gl_prototypes": 72,
   "gl_implementations": 72,
   "missing_gl": [],

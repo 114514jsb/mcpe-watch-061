@@ -5,9 +5,11 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <vector>
 
@@ -28,7 +30,7 @@ static Vec4 operator*(const Vec4&a,float b){return{a.x*b,a.y*b,a.z*b,a.w*b};}
 static Vec4 mix(const Vec4&a,const Vec4&b,float t){return a*(1-t)+b*t;}
 
 struct PointerState{GLint size=3;GLenum type=GL_FLOAT;GLsizei stride=0;const void* pointer=nullptr;GLuint buffer=0;bool enabled=false;};
-struct TextureState{int width=0,height=0;std::vector<uint8_t> pixels;GLint minFilter=GL_NEAREST,magFilter=GL_NEAREST,wrapS=GL_REPEAT,wrapT=GL_REPEAT;};
+struct TextureState{int width=0,height=0;std::vector<uint8_t> pixels;GLint minFilter=GL_NEAREST,magFilter=GL_NEAREST,wrapS=GL_REPEAT,wrapT=GL_REPEAT;uint64_t checksum=0;};
 struct BufferState{std::vector<uint8_t> bytes;};
 struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specular{1,1,1,1};};
 struct DisplayList{std::vector<std::function<void()>> commands;};
@@ -42,8 +44,8 @@ public:
  int width=0,height=0;std::vector<uint8_t> framebuffer;std::vector<float> depth;
  GLenum matrixMode=GL_MODELVIEW;std::vector<Mat4> modelViewStack{Mat4{}},projectionStack{Mat4{}},textureStack{Mat4{}};
  PointerState vertex,texCoord{2,GL_FLOAT,0,nullptr,0,false},color{4,GL_UNSIGNED_BYTE,0,nullptr,0,false},normal;
- std::unordered_map<GLuint,BufferState> buffers;std::unordered_map<GLuint,TextureState> textures;std::map<GLuint,DisplayList> lists;
- GLuint recordingList=0;bool replaying=false;GLenum error=GL_NO_ERROR;GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;
+ std::unordered_map<GLuint,BufferState> buffers;std::unordered_map<GLuint,TextureState> textures;std::map<GLuint,DisplayList> lists;std::set<GLuint> diagnosticTextures;
+ GLuint recordingList=0;bool replaying=false;GLenum error=GL_NO_ERROR;GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;uint64_t invalidVertexReads=0,diagnosticFrame=0;bool stageDiagnostics=false,stageActive=false;
  Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;GLenum fogMode=GL_EXP;LightState lights[2];
  GLenum blendSrc=GL_ONE,blendDst=GL_ZERO,depthFunc=GL_LESS,cullFace=GL_BACK,frontFace=GL_CCW,alphaFunc=GL_ALWAYS;float alphaRef=0,depthNear=0,depthFar=1,polygonFactor=0,polygonUnits=0;
  bool depthMask=true,colorMask[4]={true,true,true,true};GLint viewport[4]={0,0,0,0},scissor[4]={0,0,0,0};std::unordered_map<GLenum,bool> caps;
@@ -51,22 +53,23 @@ public:
  void resize(int w,int h){width=std::max(1,w);height=std::max(1,h);framebuffer.assign((size_t)width*height*4,0);depth.assign((size_t)width*height,1);for(size_t i=3;i<framebuffer.size();i+=4)framebuffer[i]=255;viewport[0]=viewport[1]=0;viewport[2]=width;viewport[3]=height;scissor[0]=scissor[1]=0;scissor[2]=width;scissor[3]=height;}
  Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
  std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
- void beginFrame(){}
- int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());return 1;}
+ void beginFrame(){invalidVertexReads=0;diagnosticFrame++;stageActive=stageDiagnostics&&diagnosticFrame==60;diagnosticTextures.clear();}
+ void stage(const char* name){if(!stageActive)return;size_t black=0,nearBlack=0;uint64_t checksum=0;for(size_t i=0;i<framebuffer.size();i+=4){unsigned int r=framebuffer[i],gr=framebuffer[i+1],b=framebuffer[i+2],m=std::max(r,std::max(gr,b));if(m==0)black++;if(m<10)nearBlack++;checksum=checksum*131+r*3+gr*5+b*7;}std::fprintf(stderr,"MCPE_STAGE frame=%llu stage=%s black=%zu nearBlack=%zu checksum=%llu texture=%u depthTest=%d depthMask=%d blend=%d alphaTest=%d\n",(unsigned long long)diagnosticFrame,name,black,nearBlack,(unsigned long long)checksum,boundTexture,caps[GL_DEPTH_TEST]?1:0,depthMask?1:0,caps[GL_BLEND]?1:0,caps[GL_ALPHA_TEST]?1:0);}
+ int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());for(size_t i=3;i<framebuffer.size();i+=4)p[i]=255;return 1;}
 };
 static Context* g=nullptr;
 static bool record(const std::function<void()>&fn){if(!g||!g->recordingList||g->replaying)return false;g->lists[g->recordingList].commands.push_back(fn);return true;}
 static void setError(GLenum e){if(g&&g->error==GL_NO_ERROR)g->error=e;}
 static int componentSize(GLenum t){return(t==GL_BYTE||t==GL_UNSIGNED_BYTE)?1:((t==GL_SHORT||t==GL_UNSIGNED_SHORT)?2:4);}
 static float component(const uint8_t*p,GLenum t,bool norm){if(!p)return 0;if(t==GL_FLOAT){float v;std::memcpy(&v,p,4);return v;}if(t==GL_BYTE){int8_t v;std::memcpy(&v,p,1);return norm?std::max(-1.f,v/127.f):(float)v;}if(t==GL_UNSIGNED_BYTE)return norm?*p/255.f:(float)*p;if(t==GL_SHORT){int16_t v;std::memcpy(&v,p,2);return norm?std::max(-1.f,v/32767.f):(float)v;}if(t==GL_UNSIGNED_SHORT){uint16_t v;std::memcpy(&v,p,2);return norm?v/65535.f:(float)v;}if(t==GL_FIXED){int32_t v;std::memcpy(&v,p,4);return v/65536.f;}return 0;}
-static const uint8_t* bytesFor(const PointerState&p,GLint i,GLsizei ds){GLsizei st=p.stride?p.stride:ds;size_t off=(size_t)(intptr_t)p.pointer+(size_t)i*st;if(p.buffer){auto it=g->buffers.find(p.buffer);if(it==g->buffers.end()||off>=it->second.bytes.size())return nullptr;return it->second.bytes.data()+off;}if(!p.pointer)return nullptr;return(const uint8_t*)p.pointer+(size_t)i*st;}
+static const uint8_t* bytesFor(const PointerState&p,GLint i,GLsizei ds){GLsizei st=p.stride?p.stride:ds;size_t off=(size_t)(intptr_t)p.pointer+(size_t)i*st;if(p.buffer){auto it=g->buffers.find(p.buffer);if(it==g->buffers.end()||off+(size_t)ds>it->second.bytes.size()){g->invalidVertexReads++;return nullptr;}return it->second.bytes.data()+off;}if(!p.pointer)return nullptr;return(const uint8_t*)p.pointer+(size_t)i*st;}
 static Varyings vertexAt(GLint i){
  Vec4 pos{0,0,0,1},normal=g->currentNormal,color{1,1,1,1};float uv[2]={0,0};auto p=bytesFor(g->vertex,i,3*componentSize(g->vertex.type));int size=componentSize(g->vertex.type);
  pos.x=component(p,g->vertex.type,false);pos.y=component(p?p+size:nullptr,g->vertex.type,false);pos.z=component(p?p+2*size:nullptr,g->vertex.type,false);
  if(g->texCoord.enabled){p=bytesFor(g->texCoord,i,g->texCoord.size*componentSize(g->texCoord.type));for(int k=0;k<std::min(2,g->texCoord.size);k++)uv[k]=component(p?p+k*componentSize(g->texCoord.type):nullptr,g->texCoord.type,false);}
  if(g->color.enabled){p=bytesFor(g->color,i,g->color.size*componentSize(g->color.type));float values[4]={1,1,1,1};for(int k=0;k<std::min(4,g->color.size);k++)values[k]=component(p?p+k*componentSize(g->color.type):nullptr,g->color.type,true);color={values[0],values[1],values[2],values[3]};}
  if(g->normal.enabled){p=bytesFor(g->normal,i,3*componentSize(g->normal.type));float values[3]={0,0,1};for(int k=0;k<3;k++)values[k]=component(p?p+k*componentSize(g->normal.type):nullptr,g->normal.type,false);normal={values[0],values[1],values[2],0};}
- Vec4 view=g->modelViewStack.back()*pos,clip=g->projectionStack.back()*view;Vec4 base=color*g->currentColor;
+ Vec4 view=g->modelViewStack.back()*pos,clip=g->projectionStack.back()*view;Vec4 base=g->color.enabled?color:g->currentColor;
  if(g->caps[GL_LIGHTING]){Vec4 n=normalized3(g->modelViewStack.back()*normal),light=g->globalAmbient;for(int k=0;k<2;k++)if(g->caps[GL_LIGHT0+k]){Vec4 d=g->lights[k].position;if(d.w!=0)d={d.x-view.x,d.y-view.y,d.z-view.z,0};d=normalized3(d);float dot=std::max(0.f,n.x*d.x+n.y*d.y+n.z*d.z);light=light+g->lights[k].ambient+g->lights[k].diffuse*dot;}base=base*light;base.x=clampf(base.x,0,1);base.y=clampf(base.y,0,1);base.z=clampf(base.z,0,1);base.w=clampf(base.w,0,1);}
  return{clip,base,uv[0],uv[1],-view.z};
 }
@@ -83,13 +86,13 @@ static void fragment(int x,int y,float z,const Projected&a,const Projected&b,con
  col=col*sampleTexture(u,v);if(g->caps[GL_ALPHA_TEST]&&!alphaPasses(col.w))return;
  if(g->caps[GL_FOG]){float f=1;if(g->fogMode==GL_LINEAR)f=clampf((g->fogEnd-viewDepth)/std::max(.00001f,g->fogEnd-g->fogStart),0,1);else{float d=std::max(0.f,viewDepth)*g->fogDensity;f=g->fogMode==GL_EXP?std::exp(-d):std::exp(-d*d);}col=mix(g->fogColor,col,f);}
  uint8_t*p=&g->framebuffer[idx*4];Vec4 dst{p[0]/255.f,p[1]/255.f,p[2]/255.f,p[3]/255.f};if(g->caps[GL_BLEND]){Vec4 a=col*blendFactor(g->blendSrc,col,dst)+dst*blendFactor(g->blendDst,col,dst);col=a;}
- float values[4]={col.x,col.y,col.z,col.w};for(int k=0;k<4;k++)if(g->colorMask[k])p[k]=(uint8_t)std::lround(clampf(values[k],0,1)*255);if(g->depthMask)g->depth[idx]=z;
+ float values[4]={col.x,col.y,col.z,col.w};for(int k=0;k<4;k++)if(g->colorMask[k])p[k]=(uint8_t)std::lround(clampf(values[k],0,1)*255);if(g->caps[GL_DEPTH_TEST]&&g->depthMask)g->depth[idx]=z;
 }
 static Projected project(const Varyings&v){float iw=1/v.clip.w,nx=v.clip.x*iw,ny=v.clip.y*iw,nz=v.clip.z*iw;return{g->viewport[0]+(nx*.5f+.5f)*g->viewport[2],g->height-(g->viewport[1]+(ny*.5f+.5f)*g->viewport[3]),(nz*.5f+.5f)*(g->depthFar-g->depthNear)+g->depthNear,iw,v.u,v.v,v.viewDepth,v.color};}
 static float edge(const Projected&a,const Projected&b,float x,float y){return(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x);}
 static void triangleRaw(const Varyings&a,const Varyings&b,const Varyings&c){
  Projected p[3]={project(a),project(b),project(c)};float area=edge(p[0],p[1],p[2].x,p[2].y);if(std::fabs(area)<1e-7f)return;
- if(g->caps[GL_CULL_FACE]){int sign=g->frontFace==GL_CCW?-1:1;bool front=area*sign>0;if((g->cullFace==GL_BACK&&!front)||(g->cullFace==GL_FRONT&&front))return;}
+ if(g->caps[GL_CULL_FACE]){int sign=g->frontFace==GL_CCW?1:-1;bool front=area*sign>0;if((g->cullFace==GL_BACK&&!front)||(g->cullFace==GL_FRONT&&front))return;}
  int minx=std::max(0,(int)std::floor(std::min({p[0].x,p[1].x,p[2].x}))),maxx=std::min(g->width-1,(int)std::ceil(std::max({p[0].x,p[1].x,p[2].x})));int miny=std::max(0,(int)std::floor(std::min({p[0].y,p[1].y,p[2].y}))),maxy=std::min(g->height-1,(int)std::ceil(std::max({p[0].y,p[1].y,p[2].y})));
  for(int y=miny;y<=maxy;y++)for(int x=minx;x<=maxx;x++){float px=x+.5f,py=y+.5f,l0=edge(p[1],p[2],px,py)/area,l1=edge(p[2],p[0],px,py)/area,l2=edge(p[0],p[1],px,py)/area;if(l0>=-1e-6f&&l1>=-1e-6f&&l2>=-1e-6f){float z=l0*p[0].z+l1*p[1].z+l2*p[2].z;if(g->caps[GL_POLYGON_OFFSET_FILL])z+=g->polygonUnits*1e-5f+g->polygonFactor*1e-5f;fragment(x,y,z,p[0],p[1],p[2],l0,l1,l2);}}
 }
@@ -98,9 +101,15 @@ static void triangle(const Varyings&a,const Varyings&b,const Varyings&c){auto v=
 static void lineRaw(const Varyings&a,const Varyings&b){Projected p=project(a),q=project(b);int steps=std::max(1,(int)std::ceil(std::max(std::fabs(q.x-p.x),std::fabs(q.y-p.y))));for(int i=0;i<=steps;i++){float t=(float)i/steps;Projected m=mix(p,q,t);fragment((int)std::floor(m.x),(int)std::floor(m.y),m.z+(g->caps[GL_POLYGON_OFFSET_LINE]?g->polygonUnits*1e-5f:0),p,p,q,1-t,0,t);}}
 static void line(const Varyings&a,const Varyings&b){float da=a.clip.z+a.clip.w,db=b.clip.z+b.clip.w;if(da<0&&db<0)return;Varyings x=a,y=b;if(da<0||db<0){float t=da/(da-db);if(da<0)x=mix(a,b,t);else y=mix(a,b,t);}lineRaw(x,y);}
 static void draw(GLenum mode,GLint first,GLsizei count){if(!g||count<=0)return;std::vector<Varyings> v;v.reserve(count);for(int i=0;i<count;i++)v.push_back(vertexAt(first+i));
- if(mode==GL_TRIANGLES)for(int i=0;i+2<count;i+=3)triangle(v[i],v[i+1],v[i+2]);else if(mode==GL_TRIANGLE_STRIP)for(int i=0;i+2<count;i++){if(i&1)triangle(v[i+1],v[i],v[i+2]);else triangle(v[i],v[i+1],v[i+2]);}else if(mode==GL_TRIANGLE_FAN)for(int i=1;i+1<count;i++)triangle(v[0],v[i],v[i+1]);else if(mode==GL_QUADS)for(int i=0;i+3<count;i+=4){triangle(v[i],v[i+1],v[i+2]);triangle(v[i],v[i+2],v[i+3]);}else if(mode==GL_LINES)for(int i=0;i+1<count;i+=2)line(v[i],v[i+1]);else if(mode==GL_LINE_STRIP)for(int i=0;i+1<count;i++)line(v[i],v[i+1]);else if(mode==GL_LINE_LOOP){for(int i=0;i+1<count;i++)line(v[i],v[i+1]);if(count>1)line(v[count-1],v[0]);}else if(mode==GL_POINTS)for(auto&p:v){Projected q=project(p);fragment((int)q.x,(int)q.y,q.z,q,q,q,1,0,0);}}
+ if(g->stageActive&&g->diagnosticTextures.insert(g->boundTexture).second){auto it=g->textures.find(g->boundTexture);if(it!=g->textures.end()&&it->second.width>0&&it->second.height>0){auto&t=it->second;Vec4 a=texel(t,0,0),b=texel(t,t.width/2,t.height/2),c=texel(t,t.width/4,t.height/4);std::fprintf(stderr,"MCPE_DRAW_TEXTURE id=%u size=%dx%d checksum=%llu firstUV=%.4f,%.4f p00=%.3f,%.3f,%.3f,%.3f pMid=%.3f,%.3f,%.3f,%.3f pQuarter=%.3f,%.3f,%.3f,%.3f\n",g->boundTexture,t.width,t.height,(unsigned long long)t.checksum,v[0].u,v[0].v,a.x,a.y,a.z,a.w,b.x,b.y,b.z,b.w,c.x,c.y,c.z,c.w);}}
+ auto greenPixels=[](){size_t n=0;int mw=std::min(100,g->width),mh=std::min(120,g->height);for(int y=0;y<mh;y++)for(int x=0;x<mw;x++){size_t i=((size_t)y*g->width+x)*4;unsigned int r=g->framebuffer[i],gr=g->framebuffer[i+1],b=g->framebuffer[i+2];if(gr>60&&gr>r+15&&gr>b+15)n++;}return n;};size_t beforeGreen=g->stageActive?greenPixels():0;
+ size_t beforeBlack=0,beforeNear=0;if(g->stageActive)for(size_t i=0;i<g->framebuffer.size();i+=4){unsigned int m=std::max(g->framebuffer[i],std::max(g->framebuffer[i+1],g->framebuffer[i+2]));if(m==0)beforeBlack++;if(m<10)beforeNear++;}
+ if(mode==GL_TRIANGLES)for(int i=0;i+2<count;i+=3)triangle(v[i],v[i+1],v[i+2]);else if(mode==GL_TRIANGLE_STRIP)for(int i=0;i+2<count;i++){if(i&1)triangle(v[i+1],v[i],v[i+2]);else triangle(v[i],v[i+1],v[i+2]);}else if(mode==GL_TRIANGLE_FAN)for(int i=1;i+1<count;i++)triangle(v[0],v[i],v[i+1]);else if(mode==GL_QUADS)for(int i=0;i+3<count;i+=4){triangle(v[i],v[i+1],v[i+2]);triangle(v[i],v[i+2],v[i+3]);}else if(mode==GL_LINES)for(int i=0;i+1<count;i+=2)line(v[i],v[i+1]);else if(mode==GL_LINE_STRIP)for(int i=0;i+1<count;i++)line(v[i],v[i+1]);else if(mode==GL_LINE_LOOP){for(int i=0;i+1<count;i++)line(v[i],v[i+1]);if(count>1)line(v[count-1],v[0]);}else if(mode==GL_POINTS)for(auto&p:v){Projected q=project(p);fragment((int)q.x,(int)q.y,q.z,q,q,q,1,0,0);}
+ if(g->stageActive){size_t afterBlack=0,afterNear=0;for(size_t i=0;i<g->framebuffer.size();i+=4){unsigned int m=std::max(g->framebuffer[i],std::max(g->framebuffer[i+1],g->framebuffer[i+2]));if(m==0)afterBlack++;if(m<10)afterNear++;}if(afterBlack>beforeBlack||afterNear>beforeNear){auto&c=v[0].color;std::fprintf(stderr,"MCPE_DRAW_DARK mode=%u count=%d texture=%u vbo=%u newBlack=%lld newNear=%lld colorArray=%d current=%.3f,%.3f,%.3f,%.3f vertexColor=%.3f,%.3f,%.3f,%.3f uv=%.4f,%.4f depth=%d/%d blend=%d alpha=%d\n",(unsigned int)mode,count,g->boundTexture,g->vertex.buffer,(long long)afterBlack-(long long)beforeBlack,(long long)afterNear-(long long)beforeNear,g->color.enabled?1:0,g->currentColor.x,g->currentColor.y,g->currentColor.z,g->currentColor.w,c.x,c.y,c.z,c.w,v[0].u,v[0].v,g->caps[GL_DEPTH_TEST]?1:0,g->depthMask?1:0,g->caps[GL_BLEND]?1:0,g->caps[GL_ALPHA_TEST]?1:0);}}
+if(g->stageActive){size_t afterGreen=greenPixels();if(afterGreen>beforeGreen){auto&c=v[0].color;std::fprintf(stderr,"MCPE_DRAW_GREEN mode=%u count=%d texture=%u vbo=%u newGreen=%lld textureOn=%d colorArray=%d vertexColor=%.3f,%.3f,%.3f,%.3f uv=%.4f,%.4f depth=%d/%d blend=%d alpha=%d\n",(unsigned int)mode,count,g->boundTexture,g->vertex.buffer,(long long)afterGreen-(long long)beforeGreen,g->caps[GL_TEXTURE_2D]?1:0,g->color.enabled?1:0,c.x,c.y,c.z,c.w,v[0].u,v[0].v,g->caps[GL_DEPTH_TEST]?1:0,g->depthMask?1:0,g->caps[GL_BLEND]?1:0,g->caps[GL_ALPHA_TEST]?1:0);}}
+}
 static std::vector<uint8_t> rgbaPixels(GLsizei w,GLsizei h,GLenum format,GLenum type,const void*data){std::vector<uint8_t>out((size_t)std::max(0,w)*std::max(0,h)*4,255);if(!data||w<=0||h<=0)return out;int channels=format==GL_RGBA?4:(format==GL_RGB?3:(format==GL_LUMINANCE_ALPHA?2:1));for(size_t i=0;i<(size_t)w*h;i++){uint8_t*d=&out[i*4];if(type==GL_UNSIGNED_SHORT_5_6_5){uint16_t v;std::memcpy(&v,(const uint8_t*)data+i*2,2);d[0]=((v>>11)&31)*255/31;d[1]=((v>>5)&63)*255/63;d[2]=(v&31)*255/31;continue;}if(type==GL_UNSIGNED_SHORT_4_4_4_4){uint16_t v;std::memcpy(&v,(const uint8_t*)data+i*2,2);d[0]=((v>>12)&15)*17;d[1]=((v>>8)&15)*17;d[2]=((v>>4)&15)*17;d[3]=(v&15)*17;continue;}if(type==GL_UNSIGNED_SHORT_5_5_5_1){uint16_t v;std::memcpy(&v,(const uint8_t*)data+i*2,2);d[0]=((v>>11)&31)*255/31;d[1]=((v>>6)&31)*255/31;d[2]=((v>>1)&31)*255/31;d[3]=(v&1)?255:0;continue;}const uint8_t*s=(const uint8_t*)data+i*channels;if(format==GL_LUMINANCE){d[0]=d[1]=d[2]=s[0];d[3]=255;}else if(format==GL_LUMINANCE_ALPHA){d[0]=d[1]=d[2]=s[0];d[3]=s[1];}else if(format==GL_ALPHA){d[0]=d[1]=d[2]=255;d[3]=s[0];}else{for(int c=0;c<channels;c++)d[c]=s[c];if(channels==3)d[3]=255;}}return out;}
-static void upload(TextureState&t,int x,int y,int w,int h,GLenum format,GLenum type,const void*p,bool allocate){if(allocate){t.width=w;t.height=h;t.pixels.assign((size_t)w*h*4,0);}if(w<0||h<0||x<0||y<0||x+w>t.width||y+h>t.height){setError(GL_INVALID_VALUE);return;}auto rgba=rgbaPixels(w,h,format,type,p);for(int j=0;j<h;j++)std::memcpy(&t.pixels[((size_t)(y+j)*t.width+x)*4],&rgba[(size_t)j*w*4],w*4);}
+static void upload(TextureState&t,int x,int y,int w,int h,GLenum format,GLenum type,const void*p,bool allocate){if(allocate){t.width=w;t.height=h;t.pixels.assign((size_t)w*h*4,0);}if(w<0||h<0||x<0||y<0||x+w>t.width||y+h>t.height){setError(GL_INVALID_VALUE);return;}auto rgba=rgbaPixels(w,h,format,type,p);for(int j=0;j<h;j++)std::memcpy(&t.pixels[((size_t)(y+j)*t.width+x)*4],&rgba[(size_t)j*w*4],w*4);if(g->stageDiagnostics){t.checksum=0;for(uint8_t b:t.pixels)t.checksum=t.checksum*131+b;}}
 static void replay(GLuint id){auto it=g->lists.find(id);if(it==g->lists.end())return;bool old=g->replaying;g->replaying=true;auto commands=it->second.commands;for(auto&c:commands)c();g->replaying=old;}
 }
 
@@ -108,6 +117,9 @@ extern "C" {
 int WatchGLCreateContext(int w,int h){if(g)delete g;g=new Context();if(!g->initialize(w,h)){delete g;g=nullptr;return 0;}return 1;}
 void WatchGLResize(int w,int h){if(g)g->resize(w,h);}void WatchGLBeginFrame(void){if(g)g->beginFrame();}
 int WatchGLEndFrame(uint8_t*p,int n){return g?g->endFrame(p,n):0;}void WatchGLDestroyContext(void){delete g;g=nullptr;}int WatchGLWidth(void){return g?g->width:0;}int WatchGLHeight(void){return g?g->height:0;}
+uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
+void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
+void WatchGLStage(const char* stage){if(g)g->stage(stage?stage:"unknown");}
 void glAlphaFunc(GLenum f,GLfloat r){if(record([=]{glAlphaFunc(f,r);}))return;if(g){g->alphaFunc=f;g->alphaRef=r;}}
 void glBindBuffer(GLenum t,GLuint b){if(record([=]{glBindBuffer(t,b);}))return;if(g&&t==GL_ARRAY_BUFFER)g->boundBuffer=b;}
 void glBindTexture(GLenum t,GLuint x){if(record([=]{glBindTexture(t,x);}))return;if(g&&t==GL_TEXTURE_2D)g->boundTexture=x;}

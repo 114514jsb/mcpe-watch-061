@@ -43,27 +43,39 @@
 		042A91B016B17517007ABBC6 /* OptionsGroup.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 042A91A716B17517007ABBC6 /* OptionsGroup.cpp */; };
 		042A91B216B17517007ABBC6 /* TextBox.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 042A91AB16B17517007ABBC6 /* TextBox.cpp */; };
 		044129071682FF9600B70EE6 /* MouseHandler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 044129061682FF9600B70EE6 /* MouseHandler.cpp */; };
-		18A54BCCAF7CDAFE77D98A74 /* gl.h in Headers */ = {isa = PBXBuildFile; fileRef = 974046B9B26ADE785A00507B /* gl.h */; };
-		1C634AFCA7F8323A5EB3A23A /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6E304EAF8BE2B4069783ADC3 /* ImageIO.framework */; };
-		3579460EAF839885F6889C05 /* WatchGLRenderer.h in Headers */ = {isa = PBXBuildFile; fileRef = 101D4C0588488CD485BD1D34 /* WatchGLRenderer.h */; };
-		37014FDDB2490AA74AA81AF8 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = ADE5464BB7C8E566BBD0B7D3 /* Assets.xcassets */; };
-		487F45B2898C1C85E408F105 /* WatchEngineBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 77A34C8CB1309E5BE679078F /* WatchEngineBridge.mm */; };
-		56144C82A09D324F11870783 /* glext.h in Headers */ = {isa = PBXBuildFile; fileRef = 3782471097FB1F5B5AD039E6 /* glext.h */; };
-		749048409E0AC76576CE2453 /* al.h in Headers */ = {isa = PBXBuildFile; fileRef = 181E4ED48E48CF14B3506555 /* al.h */; };
-		84B94C2EB6BBACBE72804EEC /* WatchOpenAL.mm in Sources */ = {isa = PBXBuildFile; fileRef = 16EC467FAA7CE34286BFE95E /* WatchOpenAL.mm */; };
-		90B84AFB9E092E39C773C4E2 /* MinecraftPEWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 751F43A19B482BEB28733D42 /* MinecraftPEWatchApp.swift */; };
-		927A47119F16C07E0CEB5D7A /* WatchGLSoftware.cpp in Sources */ = {isa = PBXBuildFile; fileRef = C8934815ACCD109608391CDC /* WatchGLSoftware.cpp */; };
+		045544D4BF33E4E1ED6AE267 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9643468D810678517C68FD6F /* Assets.xcassets */; };
+		12AB47A7BE7A8C1677C4CA09 /* WatchGLShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA534A03A6B87D1A65FE585F /* WatchGLShaders.metal */; };
+		1DBE4BCA9ABE8ABBEBC66D69 /* sun.png in Resources */ = {isa = PBXBuildFile; fileRef = 9A2B44A183D78AA6A03116A6 /* sun.png */; };
+		23504868A22388116835DC7D /* WatchGLSpriteKit.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7ECC4B26958BE3C19371F786 /* WatchGLSpriteKit.mm */; };
+		30824F03B013DDED94A69EAA /* al.h in Headers */ = {isa = PBXBuildFile; fileRef = 1E5E4C1DA46DEE1CF4402224 /* al.h */; };
+		3D974702AB41F8855C88A53D /* vignette.png in Resources */ = {isa = PBXBuildFile; fileRef = 6E684D43B62DDC638CADB3E5 /* vignette.png */; };
+		41A8498392323FAEE62BD233 /* WatchGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3034DDC8B380535BE2E94FA /* WatchGameView.swift */; };
+		594E4AFFB8A75873FD703793 /* WatchGameController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 108A44BDBA251E5DEEABED7D /* WatchGameController.swift */; };
+		69254C7FA43EC7E5240D7EB5 /* WatchKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 2AA94E049E067733C66BA537 /* WatchKit.framework */; };
+		6A10488D82A4F20F248DBB13 /* ImageIO.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA4B4606BAF9884B311AC72E /* ImageIO.framework */; };
+		760C415E9CB8D9799B055642 /* AppPlatform_watchOS.mm in Sources */ = {isa = PBXBuildFile; fileRef = 4480445AB2D911E1985D1E74 /* AppPlatform_watchOS.mm */; };
+		79134117A19574AF7EC25DA8 /* moon.png in Resources */ = {isa = PBXBuildFile; fileRef = F5A1496395D1ABAD30BF1BFB /* moon.png */; };
+		80ED4115995127BC7A613893 /* WatchOpenAL.mm in Sources */ = {isa = PBXBuildFile; fileRef = 0E8B4BFF9CEE5DF5B2917DCC /* WatchOpenAL.mm */; };
+		890C476CB706D7C00459F97D /* WatchGLRenderer.h in Headers */ = {isa = PBXBuildFile; fileRef = BACE45789F4D8FE74AD7F8A0 /* WatchGLRenderer.h */; };
+		893F4FBB892AFBC982356406 /* WatchEngineBridge.h in Headers */ = {isa = PBXBuildFile; fileRef = CD6B4CBE885EB099A582D3CD /* WatchEngineBridge.h */; };
+		9A294E35A97EFC56EBFA743C /* cursor.png in Resources */ = {isa = PBXBuildFile; fileRef = 4D2149939C07FAE5F9071A36 /* cursor.png */; };
 		9D293CE716071C08000305C8 /* CreateNewWorld_iphone.xib in Resources */ = {isa = PBXBuildFile; fileRef = 9D293CE616071C08000305C8 /* CreateNewWorld_iphone.xib */; };
 		9D293CE816071C08000305C8 /* CreateNewWorld_iphone.xib in Resources */ = {isa = PBXBuildFile; fileRef = 9D293CE616071C08000305C8 /* CreateNewWorld_iphone.xib */; };
 		9D293CEB160720D6000305C8 /* worldname_iphone5_3.png in Resources */ = {isa = PBXBuildFile; fileRef = 9D293CEA160720D6000305C8 /* worldname_iphone5_3.png */; };
 		9D293CEC160720D6000305C8 /* worldname_iphone5_3.png in Resources */ = {isa = PBXBuildFile; fileRef = 9D293CEA160720D6000305C8 /* worldname_iphone5_3.png */; };
-		A23248FA8D888E36B89F6171 /* WatchGameController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 144F4CEC989CD04B8561C811 /* WatchGameController.swift */; };
-		A5D8449B9BD244B5CE674ECB /* AppPlatform_watchOS.h in Headers */ = {isa = PBXBuildFile; fileRef = C80749AFBFE45BBBDC6EC97C /* AppPlatform_watchOS.h */; };
-		BD8B48C6BE2031566450734D /* alc.h in Headers */ = {isa = PBXBuildFile; fileRef = 477E4DD28170B941FEABD591 /* alc.h */; };
+		A16142ADBDAEF27AF297B94F /* MinecraftPEWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0EE54DBB964D8B60148E191D /* MinecraftPEWatchApp.swift */; };
+		A3D64DA18F9E57D5D0913B12 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 27C54BD79CB1A0A1B8E1C975 /* Assets.xcassets */; };
+		A65940D7ADCD8F13FA62F56E /* AppPlatform_watchOS.h in Headers */ = {isa = PBXBuildFile; fileRef = D00145FCA2FFF807A616723B /* AppPlatform_watchOS.h */; };
+		AB274ADC8569A41005E3A696 /* github.png in Resources */ = {isa = PBXBuildFile; fileRef = 77CE471882C7CCC5ED25D747 /* github.png */; };
+		ACF14F869D69A92E0041E621 /* grasscolor.png in Resources */ = {isa = PBXBuildFile; fileRef = 60F246A89CA3A35F609817C5 /* grasscolor.png */; };
+		B9744FFC85707DCFD103C494 /* gui2.png in Resources */ = {isa = PBXBuildFile; fileRef = C6E6455BBBECE7569330AA99 /* gui2.png */; };
 		BEEF202614CFF670005F0002 /* Lighting.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BEEF202614CFF670005F0001 /* Lighting.cpp */; };
 		BEEF202614CFF670005F0003 /* Lighting.cpp in Sources */ = {isa = PBXBuildFile; fileRef = BEEF202614CFF670005F0001 /* Lighting.cpp */; };
-		C5AE409B9279E8BAC5E50B51 /* WatchKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 74C54EF1BC20077315ECABEA /* WatchKit.framework */; };
-		D3D04D93A4AA7113A1B687AF /* AppPlatform_watchOS.mm in Sources */ = {isa = PBXBuildFile; fileRef = 22144D0C875DD3547FD23872 /* AppPlatform_watchOS.mm */; };
+		CBD94CDFA4F607E5A91EBA06 /* SceneKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C7BE4385B91DCC64B64ECEFE /* SceneKit.framework */; };
+		CF5548968C5FE10E811B3105 /* raknet_high_72.png in Resources */ = {isa = PBXBuildFile; fileRef = D2B14A65BC7D5F33A1D425D1 /* raknet_high_72.png */; };
+		D1114526B8205534B359F111 /* water.png in Resources */ = {isa = PBXBuildFile; fileRef = 245A4CC5826DCA58A93689AC /* water.png */; };
+		D34443E28A71E173AB868847 /* WatchEngineBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = EF2D48AD9FC526699F79EF6F /* WatchEngineBridge.mm */; };
+		D49F4A9CB20084D438068EB9 /* glext.h in Headers */ = {isa = PBXBuildFile; fileRef = 9F024BAE8E3C3478049FDDA8 /* glext.h */; };
 		D506D3E2161288BD0099FA65 /* Default-568h@2x.png in Resources */ = {isa = PBXBuildFile; fileRef = 9D959AFF16036BEE00E23A6F /* Default-568h@2x.png */; };
 		D51DC73614581D4E00E3D761 /* itemframe.png in Resources */ = {isa = PBXBuildFile; fileRef = D51DC73514581D4E00E3D761 /* itemframe.png */; };
 		D51DC74314592B8B00E3D761 /* PVRTexture.m in Sources */ = {isa = PBXBuildFile; fileRef = D51DC74214592B8A00E3D761 /* PVRTexture.m */; };
@@ -1163,8 +1175,14 @@
 		D5F3B7DD14548E7900D25470 /* IASKPSToggleSwitchSpecifierViewCell.xib in Resources */ = {isa = PBXBuildFile; fileRef = D5F3B7C814548E7900D25470 /* IASKPSToggleSwitchSpecifierViewCell.xib */; };
 		D5F3B7DE14548E7900D25470 /* IASKSpecifierValuesView.xib in Resources */ = {isa = PBXBuildFile; fileRef = D5F3B7C914548E7900D25470 /* IASKSpecifierValuesView.xib */; };
 		D5F3B7E51454930400D25470 /* InAppSettings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = D5F3B7E41454930400D25470 /* InAppSettings.bundle */; };
-		DE4F439FA8270AAAEC6A5A64 /* WatchEngineBridge.h in Headers */ = {isa = PBXBuildFile; fileRef = 755E4E8DB67CCA0215319409 /* WatchEngineBridge.h */; };
-		F218493BB01FEB0183788918 /* WatchGameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 422048739435E4BFFCCE3663 /* WatchGameView.swift */; };
+		D98347C8BB3DDFD0F807CD04 /* gl.h in Headers */ = {isa = PBXBuildFile; fileRef = 31D94623BF7821A281638A66 /* gl.h */; };
+		E92949A38CF9A116C5BA9E2E /* WatchMetalTypes.h in Headers */ = {isa = PBXBuildFile; fileRef = 816646419A244A2FA413DCA9 /* WatchMetalTypes.h */; };
+		E9C74A4BB8F75B54EDC8371D /* pi_title.png in Resources */ = {isa = PBXBuildFile; fileRef = 5C874351A4FC98D5C3444BFF /* pi_title.png */; };
+		EF204C58B8A55F007FC13A84 /* shadow.png in Resources */ = {isa = PBXBuildFile; fileRef = 3F044F8782EEA64C6B53B145 /* shadow.png */; };
+		F5504F92926D413234EA35E5 /* alc.h in Headers */ = {isa = PBXBuildFile; fileRef = 6D124A65A2672101F59212EE /* alc.h */; };
+		F5B7467AA249178D41602462 /* SpriteKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C0084AA58DE5FEB8FD75E7C3 /* SpriteKit.framework */; };
+		F72D428C85F2C587755D34C3 /* MCPEWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = D5CF9C42144C225000E4244F /* MCPEWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		F8BD48AC8037703930F60854 /* CompanionApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27FD4BFE9DFE5DF75F88D687 /* CompanionApp.swift */; };
 		F912B8CF2F6C3D5200BC60DF /* TextBox.h in Sources */ = {isa = PBXBuildFile; fileRef = 042A91AC16B17517007ABBC6 /* TextBox.h */; };
 		F99D341F2F736AA100DC153E /* HttpClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F99D341E2F736AA100DC153E /* HttpClient.cpp */; };
 		F99D34202F736AA100DC153E /* HttpClient.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F99D341E2F736AA100DC153E /* HttpClient.cpp */; };
@@ -1211,7 +1229,22 @@
 		F9E5A786300E7B0B00164066 /* CommandOp.hpp in Sources */ = {isa = PBXBuildFile; fileRef = F9E5A782300E7B0B00164066 /* CommandOp.hpp */; };
 		F9E5A789300E7B3400164066 /* Command.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F9E5A787300E7B3400164066 /* Command.cpp */; };
 		F9E5A78A300E7B3400164066 /* Command.hpp in Sources */ = {isa = PBXBuildFile; fileRef = F9E5A788300E7B3400164066 /* Command.hpp */; };
+		FA3C460CA2E6904DF19B4F07 /* foliagecolor.png in Resources */ = {isa = PBXBuildFile; fileRef = 395F4801B4B5D04617CAB8EB /* foliagecolor.png */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		2D2F4AAD87313730E8F6D4A0 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				F72D428C85F2C587755D34C3 /* MCPEWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		04004532169EE72E003EB6FA /* clouds.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = clouds.png; path = environment/clouds.png; sourceTree = "<group>"; };
@@ -1275,27 +1308,42 @@
 		042A91AB16B17517007ABBC6 /* TextBox.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TextBox.cpp; sourceTree = "<group>"; };
 		042A91AC16B17517007ABBC6 /* TextBox.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; name = TextBox.h; path = ../../src/client/gui/components/TextBox.h; sourceTree = SOURCE_ROOT; };
 		044129061682FF9600B70EE6 /* MouseHandler.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MouseHandler.cpp; sourceTree = "<group>"; };
-		101D4C0588488CD485BD1D34 /* WatchGLRenderer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WatchGLRenderer.h; path = MinecraftPEWatch/Renderer/WatchGLRenderer.h; sourceTree = SOURCE_ROOT; };
-		144F4CEC989CD04B8561C811 /* WatchGameController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchGameController.swift; path = MinecraftPEWatch/WatchGameController.swift; sourceTree = SOURCE_ROOT; };
-		16EC467FAA7CE34286BFE95E /* WatchOpenAL.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = WatchOpenAL.mm; path = MinecraftPEWatch/Audio/WatchOpenAL.mm; sourceTree = SOURCE_ROOT; };
-		181E4ED48E48CF14B3506555 /* al.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = al.h; path = MinecraftPEWatch/Audio/OpenAL/al.h; sourceTree = SOURCE_ROOT; };
-		22144D0C875DD3547FD23872 /* AppPlatform_watchOS.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AppPlatform_watchOS.mm; path = MinecraftPEWatch/AppPlatform_watchOS.mm; sourceTree = SOURCE_ROOT; };
-		3782471097FB1F5B5AD039E6 /* glext.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = glext.h; path = MinecraftPEWatch/Renderer/GLES/glext.h; sourceTree = SOURCE_ROOT; };
-		422048739435E4BFFCCE3663 /* WatchGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchGameView.swift; path = MinecraftPEWatch/WatchGameView.swift; sourceTree = SOURCE_ROOT; };
-		477E4DD28170B941FEABD591 /* alc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = alc.h; path = MinecraftPEWatch/Audio/OpenAL/alc.h; sourceTree = SOURCE_ROOT; };
-		6E304EAF8BE2B4069783ADC3 /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
-		74C54EF1BC20077315ECABEA /* WatchKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WatchKit.framework; path = System/Library/Frameworks/WatchKit.framework; sourceTree = SDKROOT; };
-		751F43A19B482BEB28733D42 /* MinecraftPEWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MinecraftPEWatchApp.swift; path = MinecraftPEWatch/MinecraftPEWatchApp.swift; sourceTree = SOURCE_ROOT; };
-		755E4E8DB67CCA0215319409 /* WatchEngineBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WatchEngineBridge.h; path = MinecraftPEWatch/WatchEngineBridge.h; sourceTree = SOURCE_ROOT; };
-		77A34C8CB1309E5BE679078F /* WatchEngineBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = WatchEngineBridge.mm; path = MinecraftPEWatch/WatchEngineBridge.mm; sourceTree = SOURCE_ROOT; };
-		974046B9B26ADE785A00507B /* gl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = gl.h; path = MinecraftPEWatch/Renderer/GLES/gl.h; sourceTree = SOURCE_ROOT; };
+		0E8B4BFF9CEE5DF5B2917DCC /* WatchOpenAL.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = WatchOpenAL.mm; path = MinecraftPEWatch/Audio/WatchOpenAL.mm; sourceTree = SOURCE_ROOT; };
+		0EE54DBB964D8B60148E191D /* MinecraftPEWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MinecraftPEWatchApp.swift; path = MinecraftPEWatch/MinecraftPEWatchApp.swift; sourceTree = SOURCE_ROOT; };
+		108A44BDBA251E5DEEABED7D /* WatchGameController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchGameController.swift; path = MinecraftPEWatch/WatchGameController.swift; sourceTree = SOURCE_ROOT; };
+		1E5E4C1DA46DEE1CF4402224 /* al.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = al.h; path = MinecraftPEWatch/Audio/OpenAL/al.h; sourceTree = SOURCE_ROOT; };
+		245A4CC5826DCA58A93689AC /* water.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = water.png; path = ../../data/images/misc/water.png; sourceTree = SOURCE_ROOT; };
+		27C54BD79CB1A0A1B8E1C975 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Companion/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		27FD4BFE9DFE5DF75F88D687 /* CompanionApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CompanionApp.swift; path = Companion/CompanionApp.swift; sourceTree = SOURCE_ROOT; };
+		2AA94E049E067733C66BA537 /* WatchKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WatchKit.framework; path = System/Library/Frameworks/WatchKit.framework; sourceTree = SDKROOT; };
+		31D94623BF7821A281638A66 /* gl.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = gl.h; path = MinecraftPEWatch/Renderer/GLES/gl.h; sourceTree = SOURCE_ROOT; };
+		395F4801B4B5D04617CAB8EB /* foliagecolor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = foliagecolor.png; path = ../../data/images/misc/foliagecolor.png; sourceTree = SOURCE_ROOT; };
+		3F044F8782EEA64C6B53B145 /* shadow.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = shadow.png; path = ../../data/images/misc/shadow.png; sourceTree = SOURCE_ROOT; };
+		4480445AB2D911E1985D1E74 /* AppPlatform_watchOS.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = AppPlatform_watchOS.mm; path = MinecraftPEWatch/AppPlatform_watchOS.mm; sourceTree = SOURCE_ROOT; };
+		4D2149939C07FAE5F9071A36 /* cursor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = cursor.png; path = ../../data/images/gui/cursor.png; sourceTree = SOURCE_ROOT; };
+		577E4C4AA3C74A3BC978DB2E /* MCPECompanion.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MCPECompanion.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5C874351A4FC98D5C3444BFF /* pi_title.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = pi_title.png; path = ../../data/images/gui/pi_title.png; sourceTree = SOURCE_ROOT; };
+		60F246A89CA3A35F609817C5 /* grasscolor.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = grasscolor.png; path = ../../data/images/misc/grasscolor.png; sourceTree = SOURCE_ROOT; };
+		6D124A65A2672101F59212EE /* alc.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = alc.h; path = MinecraftPEWatch/Audio/OpenAL/alc.h; sourceTree = SOURCE_ROOT; };
+		6E684D43B62DDC638CADB3E5 /* vignette.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = vignette.png; path = ../../data/images/misc/vignette.png; sourceTree = SOURCE_ROOT; };
+		77CE471882C7CCC5ED25D747 /* github.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = github.png; path = ../../data/images/gui/logo/github.png; sourceTree = SOURCE_ROOT; };
+		7ECC4B26958BE3C19371F786 /* WatchGLSpriteKit.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = WatchGLSpriteKit.mm; path = MinecraftPEWatch/Renderer/WatchGLSpriteKit.mm; sourceTree = SOURCE_ROOT; };
+		816646419A244A2FA413DCA9 /* WatchMetalTypes.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WatchMetalTypes.h; path = MinecraftPEWatch/Renderer/WatchMetalTypes.h; sourceTree = SOURCE_ROOT; };
+		9643468D810678517C68FD6F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = MinecraftPEWatch/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		9A2B44A183D78AA6A03116A6 /* sun.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = sun.png; path = ../../data/images/terrain/sun.png; sourceTree = SOURCE_ROOT; };
 		9D293CE616071C08000305C8 /* CreateNewWorld_iphone.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; name = CreateNewWorld_iphone.xib; path = minecraftpe/dialogs/CreateNewWorld_iphone.xib; sourceTree = "<group>"; };
 		9D293CEA160720D6000305C8 /* worldname_iphone5_3.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = worldname_iphone5_3.png; sourceTree = "<group>"; };
 		9D959AFF16036BEE00E23A6F /* Default-568h@2x.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = "Default-568h@2x.png"; sourceTree = "<group>"; };
-		ADE5464BB7C8E566BBD0B7D3 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = MinecraftPEWatch/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		9F024BAE8E3C3478049FDDA8 /* glext.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = glext.h; path = MinecraftPEWatch/Renderer/GLES/glext.h; sourceTree = SOURCE_ROOT; };
+		AA4B4606BAF9884B311AC72E /* ImageIO.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = ImageIO.framework; path = System/Library/Frameworks/ImageIO.framework; sourceTree = SDKROOT; };
+		BACE45789F4D8FE74AD7F8A0 /* WatchGLRenderer.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WatchGLRenderer.h; path = MinecraftPEWatch/Renderer/WatchGLRenderer.h; sourceTree = SOURCE_ROOT; };
 		BEEF202614CFF670005F0001 /* Lighting.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Lighting.cpp; sourceTree = "<group>"; };
-		C80749AFBFE45BBBDC6EC97C /* AppPlatform_watchOS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = AppPlatform_watchOS.h; path = MinecraftPEWatch/AppPlatform_watchOS.h; sourceTree = SOURCE_ROOT; };
-		C8934815ACCD109608391CDC /* WatchGLSoftware.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = WatchGLSoftware.cpp; path = MinecraftPEWatch/Renderer/WatchGLSoftware.cpp; sourceTree = SOURCE_ROOT; };
+		C0084AA58DE5FEB8FD75E7C3 /* SpriteKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SpriteKit.framework; path = System/Library/Frameworks/SpriteKit.framework; sourceTree = SDKROOT; };
+		C6E6455BBBECE7569330AA99 /* gui2.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = gui2.png; path = ../../data/images/gui/gui2.png; sourceTree = SOURCE_ROOT; };
+		C7BE4385B91DCC64B64ECEFE /* SceneKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SceneKit.framework; path = System/Library/Frameworks/SceneKit.framework; sourceTree = SDKROOT; };
+		CD6B4CBE885EB099A582D3CD /* WatchEngineBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = WatchEngineBridge.h; path = MinecraftPEWatch/WatchEngineBridge.h; sourceTree = SOURCE_ROOT; };
+		D00145FCA2FFF807A616723B /* AppPlatform_watchOS.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = AppPlatform_watchOS.h; path = MinecraftPEWatch/AppPlatform_watchOS.h; sourceTree = SOURCE_ROOT; };
+		D2B14A65BC7D5F33A1D425D1 /* raknet_high_72.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = raknet_high_72.png; path = ../../data/images/gui/logo/raknet_high_72.png; sourceTree = SOURCE_ROOT; };
 		D51A8B01146A200000E5D720 /* minecraftpedemo-info.plist */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.plist.xml; path = "minecraftpedemo-info.plist"; sourceTree = "<group>"; };
 		D51DC73514581D4E00E3D761 /* itemframe.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = itemframe.png; sourceTree = "<group>"; };
 		D51DC74114592B8A00E3D761 /* PVRTexture.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = PVRTexture.h; sourceTree = "<group>"; };
@@ -2488,6 +2536,9 @@
 		D5F3B7C814548E7900D25470 /* IASKPSToggleSwitchSpecifierViewCell.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = IASKPSToggleSwitchSpecifierViewCell.xib; sourceTree = "<group>"; };
 		D5F3B7C914548E7900D25470 /* IASKSpecifierValuesView.xib */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.xib; path = IASKSpecifierValuesView.xib; sourceTree = "<group>"; };
 		D5F3B7E41454930400D25470 /* InAppSettings.bundle */ = {isa = PBXFileReference; explicitFileType = "wrapper.installer-pkg"; path = InAppSettings.bundle; sourceTree = "<group>"; };
+		E3034DDC8B380535BE2E94FA /* WatchGameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchGameView.swift; path = MinecraftPEWatch/WatchGameView.swift; sourceTree = SOURCE_ROOT; };
+		EF2D48AD9FC526699F79EF6F /* WatchEngineBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; name = WatchEngineBridge.mm; path = MinecraftPEWatch/WatchEngineBridge.mm; sourceTree = SOURCE_ROOT; };
+		F5A1496395D1ABAD30BF1BFB /* moon.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = moon.png; path = ../../data/images/terrain/moon.png; sourceTree = SOURCE_ROOT; };
 		F99D341D2F736AA100DC153E /* HttpClient.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = HttpClient.h; path = ../../src/platform/HttpClient.h; sourceTree = "<group>"; };
 		F99D341E2F736AA100DC153E /* HttpClient.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = HttpClient.cpp; path = ../../src/platform/HttpClient.cpp; sourceTree = "<group>"; };
 		F99D34212F736AD400DC153E /* TextOption.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = TextOption.h; path = ../../src/client/gui/components/TextOption.h; sourceTree = "<group>"; };
@@ -2529,9 +2580,17 @@
 		F9E5A782300E7B0B00164066 /* CommandOp.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; name = CommandOp.hpp; path = ../../src/commands/CommandOp.hpp; sourceTree = "<group>"; };
 		F9E5A787300E7B3400164066 /* Command.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; name = Command.cpp; path = ../../src/commands/Command.cpp; sourceTree = "<group>"; };
 		F9E5A788300E7B3400164066 /* Command.hpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.h; name = Command.hpp; path = ../../src/commands/Command.hpp; sourceTree = "<group>"; };
+		FA534A03A6B87D1A65FE585F /* WatchGLShaders.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; name = WatchGLShaders.metal; path = MinecraftPEWatch/Renderer/WatchGLShaders.metal; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		B1A546A287E4B91095F75DFD /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D58BB552146A0B920002C9F5 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -2552,11 +2611,12 @@
 			buildActionMask = 2147483647;
 			files = (
 				D5F07739145EB1F500EC30FB /* AVFoundation.framework in Frameworks */,
-				D572D3E0144CB23200E67862 /* AudioToolbox.framework in Frameworks */,
 				D5CF9C49144C225000E4244F /* Foundation.framework in Frameworks */,
 				D5CF9C4B144C225000E4244F /* CoreGraphics.framework in Frameworks */,
-				C5AE409B9279E8BAC5E50B51 /* WatchKit.framework in Frameworks */,
-				1C634AFCA7F8323A5EB3A23A /* ImageIO.framework in Frameworks */,
+				69254C7FA43EC7E5240D7EB5 /* WatchKit.framework in Frameworks */,
+				6A10488D82A4F20F248DBB13 /* ImageIO.framework in Frameworks */,
+				F5B7467AA249178D41602462 /* SpriteKit.framework in Frameworks */,
+				CBD94CDFA4F607E5A91EBA06 /* SceneKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -4426,23 +4486,41 @@
 				F99D34462F736FE800DC153E /* KeyOption.cpp */,
 				F99D34492F7370CF00DC153E /* Slider.h */,
 				F99D344A2F7370CF00DC153E /* Slider.cpp */,
-				74C54EF1BC20077315ECABEA /* WatchKit.framework */,
-				6E304EAF8BE2B4069783ADC3 /* ImageIO.framework */,
-				C80749AFBFE45BBBDC6EC97C /* AppPlatform_watchOS.h */,
-				22144D0C875DD3547FD23872 /* AppPlatform_watchOS.mm */,
-				181E4ED48E48CF14B3506555 /* al.h */,
-				477E4DD28170B941FEABD591 /* alc.h */,
-				16EC467FAA7CE34286BFE95E /* WatchOpenAL.mm */,
-				751F43A19B482BEB28733D42 /* MinecraftPEWatchApp.swift */,
-				974046B9B26ADE785A00507B /* gl.h */,
-				3782471097FB1F5B5AD039E6 /* glext.h */,
-				101D4C0588488CD485BD1D34 /* WatchGLRenderer.h */,
-				C8934815ACCD109608391CDC /* WatchGLSoftware.cpp */,
-				755E4E8DB67CCA0215319409 /* WatchEngineBridge.h */,
-				77A34C8CB1309E5BE679078F /* WatchEngineBridge.mm */,
-				144F4CEC989CD04B8561C811 /* WatchGameController.swift */,
-				422048739435E4BFFCCE3663 /* WatchGameView.swift */,
-				ADE5464BB7C8E566BBD0B7D3 /* Assets.xcassets */,
+				2AA94E049E067733C66BA537 /* WatchKit.framework */,
+				AA4B4606BAF9884B311AC72E /* ImageIO.framework */,
+				C0084AA58DE5FEB8FD75E7C3 /* SpriteKit.framework */,
+				C7BE4385B91DCC64B64ECEFE /* SceneKit.framework */,
+				D00145FCA2FFF807A616723B /* AppPlatform_watchOS.h */,
+				4480445AB2D911E1985D1E74 /* AppPlatform_watchOS.mm */,
+				1E5E4C1DA46DEE1CF4402224 /* al.h */,
+				6D124A65A2672101F59212EE /* alc.h */,
+				0E8B4BFF9CEE5DF5B2917DCC /* WatchOpenAL.mm */,
+				0EE54DBB964D8B60148E191D /* MinecraftPEWatchApp.swift */,
+				31D94623BF7821A281638A66 /* gl.h */,
+				9F024BAE8E3C3478049FDDA8 /* glext.h */,
+				BACE45789F4D8FE74AD7F8A0 /* WatchGLRenderer.h */,
+				FA534A03A6B87D1A65FE585F /* WatchGLShaders.metal */,
+				7ECC4B26958BE3C19371F786 /* WatchGLSpriteKit.mm */,
+				816646419A244A2FA413DCA9 /* WatchMetalTypes.h */,
+				CD6B4CBE885EB099A582D3CD /* WatchEngineBridge.h */,
+				EF2D48AD9FC526699F79EF6F /* WatchEngineBridge.mm */,
+				108A44BDBA251E5DEEABED7D /* WatchGameController.swift */,
+				E3034DDC8B380535BE2E94FA /* WatchGameView.swift */,
+				9643468D810678517C68FD6F /* Assets.xcassets */,
+				395F4801B4B5D04617CAB8EB /* foliagecolor.png */,
+				60F246A89CA3A35F609817C5 /* grasscolor.png */,
+				9A2B44A183D78AA6A03116A6 /* sun.png */,
+				F5A1496395D1ABAD30BF1BFB /* moon.png */,
+				3F044F8782EEA64C6B53B145 /* shadow.png */,
+				6E684D43B62DDC638CADB3E5 /* vignette.png */,
+				245A4CC5826DCA58A93689AC /* water.png */,
+				4D2149939C07FAE5F9071A36 /* cursor.png */,
+				C6E6455BBBECE7569330AA99 /* gui2.png */,
+				5C874351A4FC98D5C3444BFF /* pi_title.png */,
+				77CE471882C7CCC5ED25D747 /* github.png */,
+				D2B14A65BC7D5F33A1D425D1 /* raknet_high_72.png */,
+				27FD4BFE9DFE5DF75F88D687 /* CompanionApp.swift */,
+				27C54BD79CB1A0A1B8E1C975 /* Assets.xcassets */,
 			);
 			sourceTree = "<group>";
 		};
@@ -4451,6 +4529,7 @@
 			children = (
 				D5CF9C42144C225000E4244F /* MCPEWatch.app */,
 				D58BB5B5146A0B920002C9F5 /* minecraftpe.demo.app */,
+				577E4C4AA3C74A3BC978DB2E /* MCPECompanion.app */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -4662,23 +4741,43 @@
 /* End PBXGroup section */
 
 /* Begin PBXHeadersBuildPhase section */
-		55E547DFB4CD0F2EE3752D1A /* Headers */ = {
+		214B47A38B8D973FA6D99E25 /* Headers */ = {
 			isa = PBXHeadersBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A5D8449B9BD244B5CE674ECB /* AppPlatform_watchOS.h in Headers */,
-				749048409E0AC76576CE2453 /* al.h in Headers */,
-				BD8B48C6BE2031566450734D /* alc.h in Headers */,
-				18A54BCCAF7CDAFE77D98A74 /* gl.h in Headers */,
-				56144C82A09D324F11870783 /* glext.h in Headers */,
-				3579460EAF839885F6889C05 /* WatchGLRenderer.h in Headers */,
-				DE4F439FA8270AAAEC6A5A64 /* WatchEngineBridge.h in Headers */,
+				A65940D7ADCD8F13FA62F56E /* AppPlatform_watchOS.h in Headers */,
+				30824F03B013DDED94A69EAA /* al.h in Headers */,
+				F5504F92926D413234EA35E5 /* alc.h in Headers */,
+				D98347C8BB3DDFD0F807CD04 /* gl.h in Headers */,
+				D49F4A9CB20084D438068EB9 /* glext.h in Headers */,
+				890C476CB706D7C00459F97D /* WatchGLRenderer.h in Headers */,
+				E92949A38CF9A116C5BA9E2E /* WatchMetalTypes.h in Headers */,
+				893F4FBB892AFBC982356406 /* WatchEngineBridge.h in Headers */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXHeadersBuildPhase section */
 
 /* Begin PBXNativeTarget section */
+		87164589AF8B8A53B41B41EA /* MCPECompanion */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DDED474C800DF3E3191AB71B /* Build configuration list for PBXNativeTarget "MCPECompanion" */;
+			buildPhases = (
+				F6744E1E8D8BE8DD51C8138F /* Sources */,
+				B1A546A287E4B91095F75DFD /* Frameworks */,
+				06134B86BCC91793D9E5351C /* Resources */,
+				2D2F4AAD87313730E8F6D4A0 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B4A5451F92D2686D36F7241E /* PBXTargetDependency */,
+			);
+			name = MCPECompanion;
+			productName = MCPECompanion;
+			productReference = 577E4C4AA3C74A3BC978DB2E /* MCPECompanion.app */;
+			productType = "com.apple.product-type.application";
+		};
 		D58BB46C146A0B910002C9F5 /* minecraftpe.demo */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = D58BB5B2146A0B920002C9F5 /* Build configuration list for PBXNativeTarget "minecraftpe.demo" */;
@@ -4703,7 +4802,7 @@
 				D5CF9C3E144C225000E4244F /* Sources */,
 				D5CF9C3F144C225000E4244F /* Frameworks */,
 				D5CF9C40144C225000E4244F /* Resources */,
-				55E547DFB4CD0F2EE3752D1A /* Headers */,
+				214B47A38B8D973FA6D99E25 /* Headers */,
 			);
 			buildRules = (
 			);
@@ -4721,7 +4820,6 @@
 			isa = PBXProject;
 			attributes = {
 				LastUpgradeCheck = 0420;
-				TargetAttributes = "{D5CF9C41144C225000E4244F /* MCPEWatch */: {\n\tDevelopmentTeam = PZUVNW8F2U;\n\tProvisioningStyle = Automatic;\n}}";
 			};
 			buildConfigurationList = D5CF9C3C144C225000E4244F /* Build configuration list for PBXProject "MCPEWatch" */;
 			compatibilityVersion = "Xcode 3.2";
@@ -4736,11 +4834,20 @@
 			projectRoot = "";
 			targets = (
 				D5CF9C41144C225000E4244F /* MCPEWatch */,
+				87164589AF8B8A53B41B41EA /* MCPECompanion */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		06134B86BCC91793D9E5351C /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A3D64DA18F9E57D5D0913B12 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D58BB55B146A0B920002C9F5 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -5150,7 +5257,19 @@
 				0425EBA716A94D14000C7483 /* gold_2.png in Resources */,
 				0425EBA816A94D14000C7483 /* iron_1.png in Resources */,
 				0425EBA916A94D14000C7483 /* iron_2.png in Resources */,
-				37014FDDB2490AA74AA81AF8 /* Assets.xcassets in Resources */,
+				045544D4BF33E4E1ED6AE267 /* Assets.xcassets in Resources */,
+				FA3C460CA2E6904DF19B4F07 /* foliagecolor.png in Resources */,
+				ACF14F869D69A92E0041E621 /* grasscolor.png in Resources */,
+				1DBE4BCA9ABE8ABBEBC66D69 /* sun.png in Resources */,
+				79134117A19574AF7EC25DA8 /* moon.png in Resources */,
+				EF204C58B8A55F007FC13A84 /* shadow.png in Resources */,
+				3D974702AB41F8855C88A53D /* vignette.png in Resources */,
+				D1114526B8205534B359F111 /* water.png in Resources */,
+				9A294E35A97EFC56EBFA743C /* cursor.png in Resources */,
+				B9744FFC85707DCFD103C494 /* gui2.png in Resources */,
+				E9C74A4BB8F75B54EDC8371D /* pi_title.png in Resources */,
+				AB274ADC8569A41005E3A696 /* github.png in Resources */,
+				CF5548968C5FE10E811B3105 /* raknet_high_72.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -5526,22 +5645,7 @@
 				F9E5A776300E7AB700164066 /* CommandManager.cpp in Sources */,
 				F9E5A772300E7A8700164066 /* LevelConstants.cpp in Sources */,
 				F99D343C2F736C3B00DC153E /* UsernameScreen.cpp in Sources */,
-				D5F3B7CA14548E7900D25470 /* IASKAppSettingsViewController.m in Sources */,
-				D5F3B7CB14548E7900D25470 /* IASKAppSettingsWebViewController.m in Sources */,
-				D5F3B7CC14548E7900D25470 /* IASKSpecifierValuesViewController.m in Sources */,
-				D5F3B7CD14548E7900D25470 /* IASKSettingsReader.m in Sources */,
-				D5F3B7CE14548E7900D25470 /* IASKSettingsStore.m in Sources */,
-				D5F3B7CF14548E7900D25470 /* IASKSettingsStoreFile.m in Sources */,
-				D5F3B7D014548E7900D25470 /* IASKSettingsStoreUserDefaults.m in Sources */,
-				D5F3B7D114548E7900D25470 /* IASKSpecifier.m in Sources */,
-				D5F3B7D214548E7900D25470 /* IASKPSSliderSpecifierViewCell.m in Sources */,
 				F99D34472F736FE800DC153E /* KeyOption.cpp in Sources */,
-				D5F3B7D314548E7900D25470 /* IASKPSTextFieldSpecifierViewCell.m in Sources */,
-				D5F3B7D414548E7900D25470 /* IASKPSTitleValueSpecifierViewCell.m in Sources */,
-				D5F3B7D514548E7900D25470 /* IASKPSToggleSwitchSpecifierViewCell.m in Sources */,
-				D5F3B7D614548E7900D25470 /* IASKSlider.m in Sources */,
-				D5F3B7D714548E7900D25470 /* IASKSwitch.m in Sources */,
-				D5F3B7D814548E7900D25470 /* IASKTextField.m in Sources */,
 				D5B50F7314CFF670005F7284 /* CreativeMode.cpp in Sources */,
 				D5B50F7514CFF670005F7284 /* GameMode.cpp in Sources */,
 				D5B50F7714CFF670005F7284 /* Button.cpp in Sources */,
@@ -5890,17 +5994,34 @@
 				042A91B016B17517007ABBC6 /* OptionsGroup.cpp in Sources */,
 				042A91B216B17517007ABBC6 /* TextBox.cpp in Sources */,
 				BEEF202614CFF670005F0003 /* Lighting.cpp in Sources */,
-				D3D04D93A4AA7113A1B687AF /* AppPlatform_watchOS.mm in Sources */,
-				84B94C2EB6BBACBE72804EEC /* WatchOpenAL.mm in Sources */,
-				90B84AFB9E092E39C773C4E2 /* MinecraftPEWatchApp.swift in Sources */,
-				927A47119F16C07E0CEB5D7A /* WatchGLSoftware.cpp in Sources */,
-				487F45B2898C1C85E408F105 /* WatchEngineBridge.mm in Sources */,
-				A23248FA8D888E36B89F6171 /* WatchGameController.swift in Sources */,
-				F218493BB01FEB0183788918 /* WatchGameView.swift in Sources */,
+				760C415E9CB8D9799B055642 /* AppPlatform_watchOS.mm in Sources */,
+				80ED4115995127BC7A613893 /* WatchOpenAL.mm in Sources */,
+				A16142ADBDAEF27AF297B94F /* MinecraftPEWatchApp.swift in Sources */,
+				12AB47A7BE7A8C1677C4CA09 /* WatchGLShaders.metal in Sources */,
+				23504868A22388116835DC7D /* WatchGLSpriteKit.mm in Sources */,
+				D34443E28A71E173AB868847 /* WatchEngineBridge.mm in Sources */,
+				594E4AFFB8A75873FD703793 /* WatchGameController.swift in Sources */,
+				41A8498392323FAEE62BD233 /* WatchGameView.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F6744E1E8D8BE8DD51C8138F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F8BD48AC8037703930F60854 /* CompanionApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B4A5451F92D2686D36F7241E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = MCPEWatch;
+			target = D5CF9C41144C225000E4244F /* MCPEWatch */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		D5CF9C53144C225000E4244F /* InfoPlist.strings */ = {
@@ -5930,6 +6051,50 @@
 /* End PBXVariantGroup section */
 
 /* Begin XCBuildConfiguration section */
+		05504BD8B56DC650720C929E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_BITCODE = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Companion/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_NAME = MCPECompanion;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		49E7471985E4BEAF87F033A9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES = YES;
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_STYLE = Automatic;
+				ENABLE_BITCODE = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Companion/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_NAME = MCPECompanion;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 		D50BE20815EE05B8008AA75E /* Ad-Hoc */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -5981,10 +6146,11 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "MCPE 0.6.1 局域网联机";
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.mcpe.watch061;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = "$(inherited) -lc++";
-				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061.watchkitapp;
 				PRODUCT_NAME = MCPEWatch;
 				RUN_CLANG_STATIC_ANALYZER = NO;
 				SDKROOT = watchos;
@@ -6117,6 +6283,7 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "MCPE 0.6.1 局域网联机";
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.mcpe.watch061;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_CFLAGS = (
@@ -6124,7 +6291,7 @@
 					"-DANDROID_PUBLISH",
 				);
 				OTHER_LDFLAGS = "$(inherited) -lc++";
-				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061.watchkitapp;
 				PRODUCT_NAME = MCPEWatch;
 				"PROVISIONING_PROFILE[sdk=iphoneos*]" = "1B194957-98CF-49B7-A0E7-76692B4B722D";
 				RUN_CLANG_STATIC_ANALYZER = NO;
@@ -6253,10 +6420,11 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "MCPE 0.6.1 局域网联机";
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.mcpe.watch061;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = "$(inherited) -lc++";
-				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061.watchkitapp;
 				PRODUCT_NAME = MCPEWatch;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUN_CLANG_STATIC_ANALYZER = NO;
@@ -6296,10 +6464,11 @@
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.games";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "MCPE 0.6.1 局域网联机";
 				INFOPLIST_KEY_WKApplication = YES;
+				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.mcpe.watch061;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
 				ONLY_ACTIVE_ARCH = YES;
 				OTHER_LDFLAGS = "$(inherited) -lc++";
-				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061;
+				PRODUCT_BUNDLE_IDENTIFIER = com.mcpe.watch061.watchkitapp;
 				PRODUCT_NAME = MCPEWatch;
 				PROVISIONING_PROFILE_SPECIFIER = "";
 				RUN_CLANG_STATIC_ANALYZER = NO;
@@ -6349,6 +6518,15 @@
 				D5CF9C70144C225000E4244F /* Release */,
 				D50BE20915EE05B8008AA75E /* Ad-Hoc */,
 				D5A20ADC146AAD9C00A52FEC /* AppStore */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DDED474C800DF3E3191AB71B /* Build configuration list for PBXNativeTarget "MCPECompanion" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				05504BD8B56DC650720C929E /* Debug */,
+				49E7471985E4BEAF87F033A9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

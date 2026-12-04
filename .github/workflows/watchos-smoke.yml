@@ -1,0 +1,112 @@
+name: Smoke test watchOS
+
+on:
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Show simulator runtimes
+        run: |
+          xcodebuild -version
+          xcrun simctl list runtimes
+          xcrun simctl list devicetypes
+
+      - name: Build watchOS simulator app
+        run: |
+          set -o pipefail
+          mkdir -p build logs
+          xcodebuild \
+            -project project/watchos/MCPEWatch.xcodeproj \
+            -scheme MCPEWatch \
+            -configuration Debug \
+            -destination 'generic/platform=watchOS Simulator' \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            DEVELOPMENT_TEAM= \
+            build 2>&1 | tee logs/simulator-build.log
+
+      - name: Create and boot Watch simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl list -j runtimes > build/runtimes.json
+          xcrun simctl list -j devicetypes > build/devicetypes.json
+          RUNTIME_ID="$(python3 -c 'import json; r=[x for x in json.load(open("build/runtimes.json"))["runtimes"] if x.get("platform")=="watchOS" and x.get("isAvailable",True)]; assert r; print(r[-1]["identifier"])')"
+          DEVICE_TYPE="$(python3 -c 'import json; rs=[x for x in json.load(open("build/runtimes.json"))["runtimes"] if x.get("platform")=="watchOS" and x.get("isAvailable",True)]; supported={x["identifier"] for x in rs[-1].get("supportedDeviceTypes",[])}; d=[x for x in json.load(open("build/devicetypes.json"))["devicetypes"] if x["identifier"] in supported and "Apple Watch Series" in x.get("name","")]; assert d; d.sort(key=lambda x:("Series 10" not in x["name"],x["name"])); print(d[0]["identifier"])')"
+          UDID="$(xcrun simctl create MCPEWatchSmoke "$DEVICE_TYPE" "$RUNTIME_ID")"
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Install, launch and capture logs
+        run: |
+          set -uo pipefail
+          APP_PATH="$(find build/DerivedData/Build/Products -type d -path '*Debug-watchsimulator/MCPEWatch.app' -print -quit)"
+          if [ -z "$APP_PATH" ]; then
+            echo 'Simulator app was not produced' >&2
+            exit 1
+          fi
+          xcrun simctl install "$UDID" "$APP_PATH"
+          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
+          APP_PID=$!
+          sleep 30
+          xcrun simctl io "$UDID" screenshot logs/watch-world-30s.png || true
+          sleep 60
+          xcrun simctl io "$UDID" screenshot logs/watch-world-90s.png || true
+          APP_RUNNING=0
+          if kill -0 "$APP_PID" 2>/dev/null; then
+            APP_RUNNING=1
+            kill "$APP_PID" 2>/dev/null || true
+          fi
+          wait "$APP_PID" 2>/dev/null
+          APP_STATUS=$?
+          echo "APP_RUNNING=$APP_RUNNING" >> "$GITHUB_ENV"
+          echo "APP_STATUS=$APP_STATUS" >> "$GITHUB_ENV"
+          xcrun simctl spawn "$UDID" log show --last 10m --style compact > logs/simulator-system.log 2>&1 || true
+          mkdir -p logs/crash-reports
+          find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -name '*MCPEWatch*' -exec cp {} logs/crash-reports/ \; 2>/dev/null || true
+          echo "App running after 90 seconds: $APP_RUNNING; console exit: $APP_STATUS"
+          if [ "$APP_RUNNING" -ne 1 ]; then
+            echo 'Watch app exited during the smoke test; inspect uploaded logs.' >&2
+            exit 1
+          fi
+          grep 'MCPE_RENDER frame=.*pixels' logs/app-console.log | tail -20 || true
+          grep 'MCPE_STAGE' logs/app-console.log || true
+          grep 'MCPE_DRAW_DARK' logs/app-console.log || true
+          grep 'MCPE_DRAW_TEXTURE' logs/app-console.log || true
+          grep 'MCPE_TEXTURE' logs/app-console.log || true
+
+      - name: Verify rendered frames are not black
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path('logs/app-console.log').read_text(errors='replace')
+          counts = [int(x) for x in re.findall(r'MCPE_RENDER frame=\d+ pixels=\d+ nonBlack=(\d+)', text)]
+          if not counts:
+              raise SystemExit('No framebuffer diagnostics were produced')
+          if max(counts) <= 0:
+              raise SystemExit('App stayed alive but every rendered frame was black')
+          print(f'Visible framebuffer verified: maximum non-black pixels={max(counts)} across {len(counts)} samples')
+          PY
+
+      - name: Upload simulator app and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MCPEWatch-simulator-diagnostics
+          if-no-files-found: ignore
+          retention-days: 14
+          path: |
+            build/runtimes.json
+            build/devicetypes.json
+            logs/*.log
+            logs/*.png
+            logs/crash-reports/*
+            !logs/simulator-system.log

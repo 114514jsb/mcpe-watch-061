@@ -11,6 +11,8 @@
 #include "platform/input/Controller.h"
 #include "platform/input/Keyboard.h"
 #include "client/player/LocalPlayer.h"
+#include "client/gui/screens/ProgressScreen.h"
+#include "world/level/LevelSettings.h"
 
 NSNotificationName const MCPEWatchDialogNotification = @"MCPEWatchDialogNotification";
 NSNotificationName const MCPEWatchStateNotification = @"MCPEWatchStateNotification";
@@ -33,8 +35,9 @@ struct EngineState {
 
 - (BOOL)startWithWidth:(int)width height:(int)height error:(NSError**)error {
     if (_running) return YES;
+    NSLog(@"MCPE_RENDER start width=%d height=%d", width, height);
     if (!WatchGLCreateContext(width, height)) {
-        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"软件渲染器初始化失败"}];
+        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"SpriteKit / SceneKit GPU 渲染器初始化失败"}];
         return NO;
     }
     _renderWidth = width;
@@ -44,8 +47,8 @@ struct EngineState {
     _engine.context.platform = _engine.platform;
     _engine.context.doRender = false;
     _engine.app = new NinecraftApp();
-    NSArray* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSArray* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSArray<NSString*>* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSArray<NSString*>* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
     _engine.app->externalStoragePath = documents.firstObject.UTF8String ?: "";
     _engine.app->externalCacheStoragePath = caches.firstObject.UTF8String ?: "";
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
@@ -55,12 +58,26 @@ struct EngineState {
         @"mp_username": @"WatchPlayer"
     }];
     WatchGLBeginFrame();
-    _engine.app->init(_engine.context);
+    NSLog(@"MCPE_RENDER before App::init");
+    _engine.app->App::init(_engine.context);
+    NSLog(@"MCPE_RENDER after App::init");
+    BOOL autoWorld = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
+    if (autoWorld) {
+        WatchGLSetStageDiagnostics(1);
+        _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
+    }
     _engine.app->setSize(width, height);
+    if (autoWorld) {
+        NSLog(@"MCPE_SMOKE creating local world");
+        _engine.app->selectLevel("watch-smoke", "Watch Smoke", LevelSettings::None());
+        _engine.app->hostMultiplayer();
+        _engine.app->setScreen(new ProgressScreen());
+    }
     _userInputStatus = -1;
     _userInput = @[];
     _running = YES;
     [self setAudioEnabled:YES];
+    NSLog(@"MCPE_RENDER start finished");
     [[NSNotificationCenter defaultCenter] postNotificationName:MCPEWatchStateNotification object:nil];
     return YES;
 }
@@ -77,21 +94,20 @@ struct EngineState {
     [[NSNotificationCenter defaultCenter] postNotificationName:MCPEWatchStateNotification object:nil];
 }
 
-- (CGImageRef)updateAndRender {
-    if (!_running || !_engine.app) return nullptr;
+- (SKScene*)updateAndRenderScene {
+    if (!_running || !_engine.app) return nil;
     @autoreleasepool {
+        static uint64_t diagnosticFrame = 0;
+        BOOL shouldLog = diagnosticFrame < 3 || diagnosticFrame % 30 == 0;
+        NSTimeInterval started = NSDate.timeIntervalSinceReferenceDate;
+        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu before update screen=%d", (unsigned long long)diagnosticFrame, _engine.app->screen != nullptr);
         WatchGLBeginFrame();
         _engine.app->update();
-        if (!WatchGLEndFrame(_engine.pixels.data(), (int)_engine.pixels.size())) return nullptr;
-        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-        NSData* data = [NSData dataWithBytes:_engine.pixels.data() length:_engine.pixels.size()];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        CGImageRef image = CGImageCreate(_renderWidth, _renderHeight, 8, 32, _renderWidth * 4,
-            colorSpace, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, provider,
-            nullptr, false, kCGRenderingIntentDefault);
-        CGDataProviderRelease(provider);
-        CGColorSpaceRelease(colorSpace);
-        return image;
+        WatchGLStage("final");
+        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started, (unsigned long long)WatchGLInvalidVertexReads());
+        SKScene* scene = (__bridge SKScene*)WatchGLGetScene();
+        diagnosticFrame++;
+        return scene;
     }
 }
 

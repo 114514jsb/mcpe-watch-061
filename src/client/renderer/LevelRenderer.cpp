@@ -1131,6 +1131,10 @@ void LevelRenderer::renderSky(float alpha) {
 	if (mc->level->dimension->foggy) return;
 
 	glDisable2(GL_TEXTURE_2D);
+#ifdef PLATFORM_WATCHOS
+	// The sky quad is untextured and must not inherit the terrain atlas.
+	glBindTexture2(GL_TEXTURE_2D, 0);
+#endif
 	Vec3 sc = level->getSkyColor(mc->cameraTargetPlayer, alpha);
 	float sr = (float) sc.x;
 	float sg = (float) sc.y;

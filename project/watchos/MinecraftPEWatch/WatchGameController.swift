@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchKit
+import SpriteKit
 
 struct WatchDialog: Identifiable {
     let id: Int
@@ -8,7 +9,7 @@ struct WatchDialog: Identifiable {
 @MainActor
 final class WatchGameController: ObservableObject {
     let bridge = WatchEngineBridge()
-    @Published var frameImage: CGImage?
+    @Published var scene: SKScene?
     @Published var activeDialog: WatchDialog?
     @Published var errorText: String?
     @Published var inGame = false
@@ -17,7 +18,7 @@ final class WatchGameController: ObservableObject {
     private var dragging = false
 
     init() {
-        dialogObserver = NotificationCenter.default.addObserver(forName: MCPEWatchDialogNotification, object: nil, queue: .main) { [weak self] note in
+        dialogObserver = NotificationCenter.default.addObserver(forName: .MCPEWatchDialog, object: nil, queue: .main) { [weak self] note in
             guard let self, let id = note.userInfo?["dialogId"] as? Int else { return }
             Task { @MainActor in self.activeDialog = WatchDialog(id: id) }
         }
@@ -46,8 +47,8 @@ final class WatchGameController: ObservableObject {
     }
 
     private func renderFrame() {
-        guard let image = bridge.updateAndRender() else { return }
-        frameImage = image
+        guard let nextScene = bridge.updateAndRenderScene() else { return }
+        scene = nextScene
         if inGame != bridge.inGame { inGame = bridge.inGame }
     }
 

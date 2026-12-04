@@ -1,4 +1,5 @@
 import SwiftUI
+import SpriteKit
 
 struct WatchGameView: View {
     @StateObject private var controller = WatchGameController()
@@ -9,10 +10,8 @@ struct WatchGameView: View {
         GeometryReader { geometry in
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let image = controller.frameImage {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.none)
+                if let scene = controller.scene {
+                    SpriteView(scene: scene, isPaused: false, preferredFramesPerSecond: 30)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .simultaneousGesture(
@@ -31,7 +30,7 @@ struct WatchGameView: View {
                         Spacer()
                         HStack {
                             WatchControlKey(symbol: "chevron.up", area: "up", controller: controller)
-                                .padding(.leading, 28)
+                                .padding(.leading, 34)
                             Spacer()
                         }
                         HStack(spacing: 0) {
@@ -42,12 +41,12 @@ struct WatchGameView: View {
                         }
                         HStack {
                             WatchControlKey(symbol: "chevron.down", area: "down", controller: controller)
-                                .padding(.leading, 28)
+                                .padding(.leading, 34)
                             Spacer()
                         }
                     }
                     .padding(.leading, 4)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 32)
                 }
             }
             .focusable()
@@ -58,7 +57,11 @@ struct WatchGameView: View {
             }
         }
         .ignoresSafeArea()
-        .onAppear { controller.start() }
+        .onAppear {
+            NSLog("MCPE_UI onAppear")
+            controller.start()
+            NSLog("MCPE_UI controller.start returned")
+        }
         .sheet(item: $controller.activeDialog) { dialog in
             WatchDialogView(dialog: dialog, controller: controller)
         }
@@ -81,11 +84,11 @@ private struct WatchControlKey: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 13, weight: .bold))
-            .frame(width: 26, height: 26)
+            .font(.system(size: 17, weight: .bold))
+            .frame(width: 34, height: 34)
             .background(pressed ? Color.white.opacity(0.42) : Color.black.opacity(0.3))
             .foregroundColor(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)

@@ -62,7 +62,11 @@ TextureData AppPlatform_watchOS::loadTexture(const std::string& filename, bool) 
     out.h = (int)CGImageGetHeight(image);
     out.numBytes = out.w * out.h * 4;
     out.transparent = true;
-    out.data = new unsigned char[out.numBytes];
+    // Core Graphics can leave fully transparent pixels untouched for some
+    // indexed/color-map PNGs. Uninitialized RGBA then becomes random colored
+    // or opaque texels after alpha testing. Start from transparent black so
+    // untouched texels are deterministic and genuinely transparent.
+    out.data = new unsigned char[out.numBytes]();
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(out.data, out.w, out.h, 8, out.w * 4, colorSpace,
         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);

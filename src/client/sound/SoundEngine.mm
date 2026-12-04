@@ -1,4 +1,5 @@
 #include "SoundEngine.h"
+#include <algorithm>
 #include "../Options.h"
 #include "../Minecraft.h"
 #include "../../world/entity/Mob.h"
@@ -54,8 +55,12 @@
 
 #import <OpenAL/al.h>
 #import <OpenAL/alc.h>
+#ifdef PLATFORM_WATCHOS
+#import <AVFoundation/AVFoundation.h>
+#else
 #import <AudioToolbox/AudioToolbox.h>
 #import <AudioToolbox/ExtendedAudioFile.h>
+#endif
 
 
 //ALvoid  alBufferDataStaticProc(const ALint bid, ALenum format, ALvoid* data, ALsizei size, ALsizei freq)
@@ -72,6 +77,7 @@
 //    return;
 //}
 
+#ifndef PLATFORM_WATCHOS
 void* MyGetOpenALAudioData(CFURLRef inFileURL, ALsizei *outDataSize, ALenum *outDataFormat, ALsizei*	outSampleRate)
 {
 	OSStatus						err = noErr;	
@@ -147,6 +153,49 @@ void* MyGetOpenALAudioData(CFURLRef inFileURL, ALsizei *outDataSize, ALenum *out
 	if (extRef) ExtAudioFileDispose(extRef);
 	return theData;
 }
+#else
+void* MyGetOpenALAudioData(CFURLRef inFileURL, ALsizei *outDataSize, ALenum *outDataFormat, ALsizei* outSampleRate)
+{
+    NSError* error = nil;
+    AVAudioFile* file = [[AVAudioFile alloc] initForReading:(__bridge NSURL*)inFileURL error:&error];
+    if (!file) {
+        NSLog(@"MCPE watch sound open failed: %@", error);
+        return NULL;
+    }
+    AVAudioFrameCount capacity = (AVAudioFrameCount)file.length;
+    AVAudioPCMBuffer* buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:file.processingFormat frameCapacity:capacity];
+    if (!buffer || ![file readIntoBuffer:buffer error:&error]) {
+        NSLog(@"MCPE watch sound decode failed: %@", error);
+        return NULL;
+    }
+    int channels = (int)buffer.format.channelCount;
+    if (channels < 1 || channels > 2 || buffer.frameLength == 0) return NULL;
+    bool interleaved = buffer.format.interleaved;
+    ALsizei size = (ALsizei)(buffer.frameLength * channels * 2);
+    int16_t* output = new int16_t[buffer.frameLength * channels];
+    for (AVAudioFrameCount frame = 0; frame < buffer.frameLength; frame++) {
+        for (int channel = 0; channel < channels; channel++) {
+            float sample = 0;
+            if (buffer.format.commonFormat == AVAudioPCMFormatFloat32) {
+                const float* input = buffer.floatChannelData[interleaved ? 0 : channel];
+                sample = input[interleaved ? frame * channels + channel : frame];
+            } else if (buffer.format.commonFormat == AVAudioPCMFormatInt16) {
+                const int16_t* input = buffer.int16ChannelData[interleaved ? 0 : channel];
+                sample = input[interleaved ? frame * channels + channel : frame] / 32768.0f;
+            } else {
+                delete[] output;
+                return NULL;
+            }
+            sample = std::max(-1.0f, std::min(1.0f, sample));
+            output[frame * channels + channel] = (int16_t)(sample * 32767.0f);
+        }
+    }
+    *outDataSize = size;
+    *outDataFormat = channels == 2 ? AL_FORMAT_STEREO16 : AL_FORMAT_MONO16;
+    *outSampleRate = (ALsizei)buffer.format.sampleRate;
+    return output;
+}
+#endif
 
 
 
@@ -168,11 +217,10 @@ SoundEngine::~SoundEngine()
 SoundDesc SoundEngine::_pp(const std::string& fn) {
     NSString* filename = [[NSString alloc] initWithUTF8String:fn.c_str()];
     NSString* path = [[NSBundle mainBundle] pathForResource:filename ofType:@"m4a"];
-    [filename release];
     if (!path)
         return SoundDesc();
 
-    CFURLRef fileURL = (CFURLRef)[[NSURL fileURLWithPath:path] retain];
+    CFURLRef fileURL = (__bridge CFURLRef)[NSURL fileURLWithPath:path];
     if (fileURL) {
         static Stopwatch sw;
         sw.start();
@@ -182,7 +230,6 @@ SoundDesc SoundEngine::_pp(const std::string& fn) {
         void* data = MyGetOpenALAudioData(fileURL, &size, &format, &freq);
 
         
-        CFRelease(fileURL);
         sw.stop();
         sw.printEvery(1, "load sound " + fn + " :: ");
         int channels = (format == AL_FORMAT_STEREO16 || format == AL_FORMAT_STEREO8)? 2 : 1;

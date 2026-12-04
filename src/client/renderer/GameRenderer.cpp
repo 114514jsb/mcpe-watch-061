@@ -29,6 +29,13 @@
 #include "../gui/components/ImageButton.h"
 #include "Tesselator.h"
 
+#ifdef PLATFORM_WATCHOS
+extern "C" void WatchGLStage(const char* stage);
+#define MCPE_WATCH_STAGE(name) WatchGLStage(name)
+#else
+#define MCPE_WATCH_STAGE(name) ((void)0)
+#endif
+
 static int _shTicks = -1;
 
 GameRenderer::GameRenderer( Minecraft* mc )
@@ -270,6 +277,7 @@ void GameRenderer::renderLevel(float a) {
 		setupClearColor(a);
 
 		glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+		MCPE_WATCH_STAGE("clear");
 		glEnable2(GL_CULL_FACE);
 
 		TIMER_POP_PUSH("camera");
@@ -319,6 +327,7 @@ void GameRenderer::renderLevel(float a) {
 		}
 		}
 
+		MCPE_WATCH_STAGE("sky-clouds");
 		setupFog(0);
 		glEnable2(GL_FOG);
 
@@ -332,10 +341,12 @@ void GameRenderer::renderLevel(float a) {
 		glEnable2(GL_CULL_FACE);
 		TIMER_POP_PUSH("terrain-0");
 		levelRenderer->render(cameraEntity, 0, a);
+		MCPE_WATCH_STAGE("terrain-0");
 
 		TIMER_POP_PUSH("terrain-1");
 		glEnable2(GL_ALPHA_TEST);
 		levelRenderer->render(cameraEntity, 1, a);
+		MCPE_WATCH_STAGE("terrain-1");
 
 		glShadeModel2(GL_FLAT);
 		Lighting::turnOn(mc);
@@ -344,6 +355,7 @@ void GameRenderer::renderLevel(float a) {
 		//        setupFog(0);
 		TIMER_POP_PUSH("particles");
 		particleEngine->render(cameraEntity, a);
+		MCPE_WATCH_STAGE("entities-particles");
 		Lighting::turnOff();
 		glDisable2(GL_BLEND);
 		glBlendFunc2(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -377,6 +389,7 @@ void GameRenderer::renderLevel(float a) {
 			//glDepthRangef(0, 1);
 
 		}
+		MCPE_WATCH_STAGE("terrain-water");
 
 		glDepthMask(GL_TRUE);
 		glEnable2(GL_CULL_FACE);
@@ -405,6 +418,7 @@ void GameRenderer::renderLevel(float a) {
 		        levelRenderer->renderClouds(a);
 		        glDisable2(GL_FOG);
 		}
+		MCPE_WATCH_STAGE("late-clouds");
 		// SHREDDER END
 		setupFog(1);
 
@@ -412,6 +426,7 @@ void GameRenderer::renderLevel(float a) {
 			TIMER_POP_PUSH("hand");
 			glClear(GL_DEPTH_BUFFER_BIT);
 			renderItemInHand(a, i);
+			MCPE_WATCH_STAGE("hand");
 		}
 
 		if (!mc->options.getBooleanValue(OPTIONS_ANAGLYPH_3D)) {
