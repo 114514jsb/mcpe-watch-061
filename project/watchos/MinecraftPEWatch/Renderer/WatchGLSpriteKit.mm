@@ -93,8 +93,6 @@ public:
 
     SCNScene* outerScene=nil;
     SCNNode* cameraNode=nil;
-    SCNNode* probeCameraNode=nil;
-    bool probeAdded=false;
     SKTexture* whiteTexture=nil;
     NSInteger layerCount=0;
     NSInteger drawSequence=0;
@@ -104,7 +102,6 @@ public:
         std::vector<uint8_t> white={255,255,255,255};
         whiteTexture=makeTexture(1,1,white);
         beginFrame();
-        prepareProbe();
         NSLog(@"MCPE_SCENE_GPU initialized SpriteKit + SceneKit size=%dx%d",width,height);
         return whiteTexture!=nil;
     }
@@ -132,12 +129,14 @@ public:
     void beginFrame(){
         if(!outerScene){
             outerScene=[SCNScene scene];
-            // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
-            // origin and the GL projection matrix is supplied as the projection transform.
+            // A plain SceneKit perspective camera. projectionTransform is deliberately NOT used:
+            // on watchOS a host whose pointOfView carries a custom projection transform draws the
+            // background but no geometry, while the same geometry rendered through a native
+            // camera appears correctly. The GL projection is therefore applied on the CPU instead.
             SCNCamera* camera=[SCNCamera camera];
-            camera.usesOrthographicProjection=NO;
-            camera.zNear=0.0001;
-            camera.zFar=1000000;
+            camera.fieldOfView=60;
+            camera.zNear=0.1;
+            camera.zFar=100000;
             cameraNode=[SCNNode node];
             cameraNode.camera=camera;
             cameraNode.position=SCNVector3Make(0,0,0);
@@ -145,14 +144,13 @@ public:
         }
         outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         releaseLayers();
-        addProbe();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
     }
 
     // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
     void releaseLayers(){
         for(SCNNode* child in outerScene.rootNode.childNodes){
-            if(child!=cameraNode&&child!=probeCameraNode)[child removeFromParentNode];
+            if(child!=cameraNode)[child removeFromParentNode];
         }
         layerCount=0;drawSequence=0;
     }
@@ -172,14 +170,26 @@ public:
         if(mask&GL_DEPTH_BUFFER_BIT)newLayer();
     }
 
-    // Converts the current GL projection matrix into a SceneKit/Metal clip-space projection.
-    // The GL projection matrix is handed to SceneKit as-is. SCNCamera.projectionTransform expects a
-    // standard OpenGL-style projection and performs any renderer-specific depth conversion itself,
-    // so remapping clip z here would double-apply it and push geometry out of range.
-    SCNMatrix4 sceneProjection() const {
-        SCNMatrix4 projection;
-        std::memcpy(&projection,projectionStack.back().m,sizeof(projection));
-        return projection;
+    // Projects a view-space point through the current GL projection matrix and maps the result
+    // into the camera's own view space, so the native SceneKit camera can rasterize it.
+    //
+    // The GL matrix produces clip coordinates with x,y in -w..w and z in -w..w. Dividing by w gives
+    // NDC; those are rescaled back into a view-space frustum whose shape matches the camera's
+    // field of view, which lets SceneKit's own projection do the final perspective divide.
+    Vec4 projectToCamera(const Vec4& view,float nearPlane,float farPlane,float tanHalfFov,float aspect){
+        const Mat4& projection=projectionStack.back();
+        Vec4 clip=projection*view;
+        if(clip.w<=0.00001f)return {0,0,-1,0};
+        float inverse=1.0f/clip.w;
+        float ndcX=clip.x*inverse,ndcY=clip.y*inverse,ndcZ=clip.z*inverse;
+        // Depth in 0..1, then back to a positive distance in front of the camera.
+        float depth=ndcZ*0.5f+0.5f;
+        depth=clampf(depth,0,1);
+        float distance=nearPlane*farPlane/(farPlane-depth*(farPlane-nearPlane));
+        // At that distance, the frustum half-extents come from the NDC coordinates and the fov.
+        float halfHeight=distance*tanHalfFov;
+        float halfWidth=halfHeight*aspect;
+        return{ndcX*halfWidth,ndcY*halfHeight,-distance,1};
     }
 
     // OpenGL ES 1 fixed-function lighting is evaluated per vertex, so it is baked on the CPU
@@ -286,60 +296,29 @@ public:
         if(color.enabled){float values[4]={1,1,1,1};read(color,index,std::min(4,color.size),values,true);std::memcpy(result.color,values,sizeof(values));}
         return result;
     }
-    // Diagnostic, enabled with MCPE_SCENE_PROBE. It bypasses everything this renderer computes:
-    // a SceneKit-native perspective camera plus an unlit opaque quad at a fixed view-space
-    // position, drawn on top via renderingOrder. If the quad appears but the game's geometry
-    // does not, the host renders and the fault is in this renderer's projection or materials.
-    // If neither appears, the host never draws geometry on watchOS.
-    void prepareProbe(){
-        static BOOL enabled=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
-        if(!enabled||probeCameraNode)return;
-        SCNCamera* probeCamera=[SCNCamera camera];
-        probeCamera.fieldOfView=60;
-        probeCamera.zNear=0.1;
-        probeCamera.zFar=100;
-        probeCameraNode=[SCNNode node];
-        probeCameraNode.camera=probeCamera;
-        probeCameraNode.position=SCNVector3Make(0,0,0);
-        NSLog(@"MCPE_SCENE_PROBE prepared native perspective camera");
-    }
-    void addProbe(){
-        static BOOL enabled=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
-        if(!enabled||!outerScene)return;
-        if(!probeCameraNode)prepareProbe();
-        if(probeCameraNode.parentNode!=outerScene.rootNode)[outerScene.rootNode addChildNode:probeCameraNode];
-        SCNMaterial* material=[SCNMaterial material];
-        material.lightingModelName=SCNLightingModelConstant;
-        material.diffuse.contents=[SKColor magentaColor];
-        material.doubleSided=YES;
-        material.writesToDepthBuffer=NO;
-        SCNNode* quad=[SCNNode nodeWithGeometry:[SCNPlane planeWithWidth:2 height:2]];
-        quad.geometry.materials=@[material];
-        quad.position=SCNVector3Make(0,0,-5);
-        quad.renderingOrder=INT_MAX;
-        [outerScene.rootNode addChildNode:quad];
-        if(!probeAdded){probeAdded=true;NSLog(@"MCPE_SCENE_PROBE added magenta quad at z=-5");}
-    }
-
     void draw(GLenum mode,GLint first,GLsizei count){
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
         ensureLayer();
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
-        // The GL projection can change between draws (glMatrixMode/glLoadMatrixf), so refresh it.
-        cameraNode.camera.projectionTransform=sceneProjection();
         // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
         // nudging view-space depth toward the camera, since SceneKit exposes no polygon offset.
         float depthBias=0;
         if(caps[GL_POLYGON_OFFSET_FILL]||caps[GL_POLYGON_OFFSET_LINE])
             depthBias=-(polygonUnits*0.00001f+polygonFactor*0.00001f);
+        // The camera's fixed frustum, which the projected vertices are mapped into.
+        const float kNear=0.1f,kFar=100000.0f,kFovDegrees=60.0f;
+        const float tanHalfFov=std::tan(kFovDegrees*0.5f*3.14159265358979323846f/180.0f);
+        const float aspect=(float)std::max(1,width)/(float)std::max(1,height);
         std::vector<float> positions,normals,colors,uvs;
         positions.reserve(count*3);normals.reserve(count*3);colors.reserve(count*4);uvs.reserve(count*2);
         for(int index=0;index<count;index++){
             CPUVertex value=vertexAt(first+index);
-            // Transform to view space here; SceneKit applies the projection via projectionTransform.
+            // View space first, so lighting and fog see the same positions GL would, then project
+            // on the CPU into the camera's frustum.
             Vec4 view=modelView*Vec4{value.position[0],value.position[1],value.position[2],1};
-            positions.insert(positions.end(),{view.x,view.y,view.z+depthBias});
+            Vec4 cameraSpace=projectToCamera(view,kNear,kFar,tanHalfFov,aspect);
+            positions.insert(positions.end(),{cameraSpace.x,cameraSpace.y,cameraSpace.z+depthBias});
             normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
             // glColor is the fallback when no colour array is bound, matching the software rasterizer.
             Vec4 base=color.enabled
@@ -461,7 +440,7 @@ void WatchGLResize(int w,int h){if(g)g->resize(w,h);}
 void WatchGLBeginFrame(void){if(g)g->beginFrame();}
 int WatchGLEndFrame(uint8_t* pixels,int byteCount){if(!g||!pixels||byteCount<g->width*g->height*4)return 0;std::memset(pixels,0,g->width*g->height*4);for(int index=3;index<g->width*g->height*4;index+=4)pixels[index]=255;return 1;}
 void* WatchGLGetScene(void){return g?(__bridge void*)g->outerScene:nullptr;}
-void* WatchGLGetCamera(void){if(!g)return nullptr;return(__bridge void*)(g->probeCameraNode?:g->cameraNode);}
+void* WatchGLGetCamera(void){return g?(__bridge void*)g->cameraNode:nullptr;}
 void WatchGLDestroyContext(void){if(g){delete g;g=nullptr;}}
 int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
