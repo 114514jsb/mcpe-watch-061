@@ -48,6 +48,17 @@ int main(){
     glVertexPointer(3,GL_FLOAT,0,triangle);GLuint list=glGenLists(1);glNewList(list,GL_COMPILE);glColor4f(1,1,0,1);glDrawArrays(GL_TRIANGLES,0,3);glEndList();
     glColor4f(0,0,0,1);glCallList(list);expect(10,53,255,255,0);
 
+    // Match GameRenderer::setupGuiScreen: a top-left orthographic projection,
+    // CCW front faces and back-face culling must not discard the menu quad.
+    glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrthof(0,64,64,0,2000,3000);
+    glMatrixMode(GL_MODELVIEW);glLoadIdentity();glTranslatef(0,0,-2000);
+    glDisable(GL_TEXTURE_2D);glDisable(GL_LIGHTING);glDisable(GL_BLEND);glDisable(GL_ALPHA_TEST);glDisable(GL_FOG);glDisable(GL_DEPTH_TEST);
+    glEnable(GL_CULL_FACE);glFrontFace(GL_CCW);glCullFace(GL_BACK);
+    glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+    static const float guiQuad[]={0,64,0,64,64,0,64,0,0,0,64,0,64,0,0,0,0,0};
+    glVertexPointer(3,GL_FLOAT,0,guiQuad);glColor4f(1,0,0,1);glDrawArrays(GL_TRIANGLES,0,6);
+    expect(32,32,255,0,0);
+
     std::puts("software renderer tests: PASS");
     WatchGLDestroyContext();
     return 0;

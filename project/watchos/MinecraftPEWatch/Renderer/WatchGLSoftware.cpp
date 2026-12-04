@@ -89,7 +89,7 @@ static Projected project(const Varyings&v){float iw=1/v.clip.w,nx=v.clip.x*iw,ny
 static float edge(const Projected&a,const Projected&b,float x,float y){return(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x);}
 static void triangleRaw(const Varyings&a,const Varyings&b,const Varyings&c){
  Projected p[3]={project(a),project(b),project(c)};float area=edge(p[0],p[1],p[2].x,p[2].y);if(std::fabs(area)<1e-7f)return;
- if(g->caps[GL_CULL_FACE]){int sign=g->frontFace==GL_CCW?-1:1;bool front=area*sign>0;if((g->cullFace==GL_BACK&&!front)||(g->cullFace==GL_FRONT&&front))return;}
+ if(g->caps[GL_CULL_FACE]){int sign=g->frontFace==GL_CCW?1:-1;bool front=area*sign>0;if((g->cullFace==GL_BACK&&!front)||(g->cullFace==GL_FRONT&&front))return;}
  int minx=std::max(0,(int)std::floor(std::min({p[0].x,p[1].x,p[2].x}))),maxx=std::min(g->width-1,(int)std::ceil(std::max({p[0].x,p[1].x,p[2].x})));int miny=std::max(0,(int)std::floor(std::min({p[0].y,p[1].y,p[2].y}))),maxy=std::min(g->height-1,(int)std::ceil(std::max({p[0].y,p[1].y,p[2].y})));
  for(int y=miny;y<=maxy;y++)for(int x=minx;x<=maxx;x++){float px=x+.5f,py=y+.5f,l0=edge(p[1],p[2],px,py)/area,l1=edge(p[2],p[0],px,py)/area,l2=edge(p[0],p[1],px,py)/area;if(l0>=-1e-6f&&l1>=-1e-6f&&l2>=-1e-6f){float z=l0*p[0].z+l1*p[1].z+l2*p[2].z;if(g->caps[GL_POLYGON_OFFSET_FILL])z+=g->polygonUnits*1e-5f+g->polygonFactor*1e-5f;fragment(x,y,z,p[0],p[1],p[2],l0,l1,l2);}}
 }
