@@ -1,5 +1,7 @@
 import SwiftUI
+import WatchKit
 import SpriteKit
+import SceneKit
 
 struct WatchGameView: View {
     @StateObject private var controller = WatchGameController()
@@ -11,7 +13,10 @@ struct WatchGameView: View {
             ZStack {
                 Color.black.ignoresSafeArea()
                 if let scene = controller.scene {
-                    SpriteView(scene: scene, isPaused: false, preferredFramesPerSecond: 30)
+                    // WKInterfaceSCNScene is the SceneKit host Apple supports on watchOS. A
+                    // SwiftUI SpriteView wrapping SK3DNode never presented geometry, which
+                    // appeared as a black screen on device.
+                    WatchSceneView(scene: scene)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .simultaneousGesture(

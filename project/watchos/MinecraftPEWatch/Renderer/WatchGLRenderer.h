@@ -10,7 +10,9 @@ extern "C" {
 int WatchGLCreateContext(int width, int height);
 void WatchGLResize(int width, int height);
 void WatchGLBeginFrame(void);
-// Returns the SpriteKit scene built for the current frame, bridged as an unretained Objective-C object.
+// Returns the SceneKit scene built for the current frame, bridged as an unretained Objective-C
+// object. It is handed to a WKInterfaceSCNScene, which is the SceneKit host Apple supports on
+// watchOS; SK3DNode inside a SwiftUI SpriteView never presented geometry on watchOS.
 void* WatchGLGetScene(void);
 // Returns 1 on success. pixels must contain at least width * height * 4 bytes.
 int WatchGLEndFrame(uint8_t* pixels, int byteCount);

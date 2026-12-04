@@ -14,6 +14,10 @@
 #include <unordered_map>
 #include <vector>
 
+// This renderer drives SceneKit directly through a single persistent SCNScene. The scene is hosted
+// by a WKInterfaceSCNScene, which is the SceneKit host Apple supports on watchOS. The previous
+// SpriteKit/SK3DNode route never presented geometry on watchOS, in the simulator or on device.
+
 namespace {
 struct Vec4 { float x=0,y=0,z=0,w=1; };
 struct Mat4 { float m[16]={1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1}; };
@@ -61,14 +65,6 @@ struct BufferState{std::vector<uint8_t> bytes;};
 struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specular{1,1,1,1};};
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
-
-// One SK3DNode plus the SceneKit scene and camera it draws. Layers are pooled and reused so the
-// scene graph that SpriteKit renders stays alive across frames instead of being rebuilt.
-struct Layer{
-    SCNScene* scene=nil;
-    SCNNode* cameraNode=nil;
-    SK3DNode* display=nil;
-};
 
 // Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
 // Only alpha test lives here; lighting, fog and projection are baked on the CPU.
@@ -118,11 +114,9 @@ public:
     GLint viewport[4]={0,0,0,0},scissor[4]={0,0,0,0};
     std::unordered_map<GLenum,bool> caps;
 
-    SKScene* outerScene=nil;
-    SCNScene* currentScene=nil;
-    SK3DNode* currentDisplay=nil;
+    SCNScene* outerScene=nil;
+    SCNNode* cameraNode=nil;
     SKTexture* whiteTexture=nil;
-    std::vector<Layer> layerPool;
     NSInteger layerCount=0;
     NSInteger drawSequence=0;
 
@@ -136,12 +130,6 @@ public:
     }
     void resize(int w,int h){
         width=std::max(1,w);height=std::max(1,h);
-        // The scene and its SK3DNode viewports are long-lived, so they must follow a resize.
-        if(outerScene)outerScene.size=CGSizeMake(width,height);
-        for(Layer& layer:layerPool){
-            layer.display.viewportSize=CGSizeMake(width,height);
-            layer.display.position=CGPointMake(width*0.5,height*0.5);
-        }
     }
     Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
     std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
@@ -159,71 +147,48 @@ public:
         if(space)CGColorSpaceRelease(space);
         return result;
     }
-    // The outer SKScene is created once and kept for the lifetime of the context. Rebuilding it
-    // every frame made SpriteView tear down and recreate its whole render tree 30 times a second,
-    // so nothing ever survived long enough to be presented.
+    // The SCNScene is created once and kept for the lifetime of the context, so the host
+    // (WKInterfaceSCNScene) always holds the same instance and only its contents change.
     void beginFrame(){
         if(!outerScene){
-            outerScene=[SKScene sceneWithSize:CGSizeMake(width,height)];
-            outerScene.scaleMode=SKSceneScaleModeResizeFill;
-            outerScene.anchorPoint=CGPointZero;
+            outerScene=[SCNScene scene];
+            // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
+            // origin and the GL projection matrix is supplied as the projection transform.
+            SCNCamera* camera=[SCNCamera camera];
+            camera.usesOrthographicProjection=NO;
+            camera.zNear=0.0001;
+            camera.zFar=1000000;
+            cameraNode=[SCNNode node];
+            cameraNode.camera=camera;
+            cameraNode.position=SCNVector3Make(0,0,0);
+            [outerScene.rootNode addChildNode:cameraNode];
         }
-        outerScene.backgroundColor=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
+        outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
     }
 
-    // Detaches this frame's layers from the scene and clears their geometry, keeping the layer
-    // objects themselves for the next frame. The camera node must survive, since the layer is reused.
+    // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
     void releaseLayers(){
-        for(Layer& layer:layerPool){
-            for(SCNNode* child in layer.scene.rootNode.childNodes){
-                if(child!=layer.cameraNode)[child removeFromParentNode];
-            }
-            if(layer.display.parent)[layer.display removeFromParent];
+        for(SCNNode* child in outerScene.rootNode.childNodes){
+            if(child!=cameraNode)[child removeFromParentNode];
         }
-        currentScene=nil;currentDisplay=nil;layerCount=0;drawSequence=0;
+        layerCount=0;drawSequence=0;
     }
 
+    // A GL layer is expressed as a renderingOrder band rather than a separate scene: the host
+    // renders one scene, so depth clears between layers become order bands.
     void newLayer(){
-        if((size_t)layerCount>=layerPool.size()){
-            Layer layer;
-            layer.scene=[SCNScene scene];
-            layer.scene.background.contents=[SKColor clearColor];
-            SCNCamera* camera=[SCNCamera camera];
-            // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
-            // origin and the GL projection matrix is supplied directly as the projection transform.
-            camera.usesOrthographicProjection=NO;
-            camera.zNear=0.0001;
-            camera.zFar=1000000;
-            layer.cameraNode=[SCNNode node];
-            layer.cameraNode.camera=camera;
-            layer.cameraNode.position=SCNVector3Make(0,0,0);
-            [layer.scene.rootNode addChildNode:layer.cameraNode];
-            layer.display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
-            layer.display.scnScene=layer.scene;
-            layer.display.pointOfView=layer.cameraNode;
-            layer.display.autoenablesDefaultLighting=NO;
-            layer.display.playing=NO;
-            layer.display.loops=NO;
-            layer.display.position=CGPointMake(width*0.5,height*0.5);
-            layerPool.push_back(layer);
-        }
-        Layer& layer=layerPool[(size_t)layerCount];
-        layer.cameraNode.camera.projectionTransform=sceneProjection();
-        layer.display.zPosition=layerCount;
-        [outerScene addChild:layer.display];
         layerCount++;
-        currentScene=layer.scene;currentDisplay=layer.display;
+        drawSequence=0;
     }
-    void ensureLayer(){if(!currentScene)newLayer();}
+    void ensureLayer(){if(!outerScene)beginFrame();}
     void clear(GLbitfield mask){
         if(mask&GL_COLOR_BUFFER_BIT){
             releaseLayers();
-            outerScene.backgroundColor=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
+            outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         }
         if(mask&GL_DEPTH_BUFFER_BIT)newLayer();
-        else if((mask&GL_COLOR_BUFFER_BIT)&&!currentScene)newLayer();
     }
 
     // Converts the current GL projection matrix into a SceneKit/Metal clip-space projection.
@@ -340,8 +305,7 @@ public:
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
         // The GL projection can change between draws (glMatrixMode/glLoadMatrixf), so refresh it.
-        if(currentDisplay&&currentDisplay.pointOfView&&currentDisplay.pointOfView.camera)
-            currentDisplay.pointOfView.camera.projectionTransform=sceneProjection();
+        cameraNode.camera.projectionTransform=sceneProjection();
         // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
         // nudging view-space depth toward the camera, since SceneKit exposes no polygon offset.
         float depthBias=0;
@@ -405,10 +369,12 @@ public:
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
         geometry.materials=@[makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr)];
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
-        node.renderingOrder=drawSequence++;
+        // Each GL layer becomes an order band so later layers draw over earlier ones, matching
+        // the depth clears the game issues between passes.
+        node.renderingOrder=layerCount*100000+drawSequence++;
         node.castsShadow=NO;
-        [currentScene.rootNode addChildNode:node];
-        applyFog(currentScene);
+        [outerScene.rootNode addChildNode:node];
+        applyFog(outerScene);
         drawCalls++;
     }
 

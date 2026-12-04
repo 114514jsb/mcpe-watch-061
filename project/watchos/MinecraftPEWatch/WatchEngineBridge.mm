@@ -1,5 +1,6 @@
 #import "WatchEngineBridge.h"
 #import <AVFoundation/AVFoundation.h>
+#import <SceneKit/SceneKit.h>
 #include <vector>
 #include <algorithm>
 #include "AppPlatform_watchOS.h"
@@ -94,7 +95,7 @@ struct EngineState {
     [[NSNotificationCenter defaultCenter] postNotificationName:MCPEWatchStateNotification object:nil];
 }
 
-- (SKScene*)updateAndRenderScene {
+- (SCNScene*)updateAndRenderScene {
     if (!_running || !_engine.app) return nil;
     @autoreleasepool {
         static uint64_t diagnosticFrame = 0;
@@ -105,7 +106,7 @@ struct EngineState {
         _engine.app->update();
         WatchGLStage("final");
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started, (unsigned long long)WatchGLInvalidVertexReads());
-        SKScene* scene = (__bridge SKScene*)WatchGLGetScene();
+        SCNScene* scene = (__bridge SCNScene*)WatchGLGetScene();
         diagnosticFrame++;
         return scene;
     }

@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 
-@class SKScene;
+@class SCNScene;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -18,7 +18,7 @@ extern NSNotificationName const MCPEWatchStateNotification;
 
 - (BOOL)startWithWidth:(int)width height:(int)height error:(NSError**)error;
 - (void)stop;
-- (nullable SKScene*)updateAndRenderScene;
+- (nullable SCNScene*)updateAndRenderScene;
 - (void)sendTouchPhase:(int)phase x:(float)x y:(float)y pointer:(int)pointer;
 - (void)sendCrownDelta:(float)delta;
 - (void)sendBack;

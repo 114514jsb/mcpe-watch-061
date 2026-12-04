@@ -1,15 +1,37 @@
 import SwiftUI
 import WatchKit
 import SpriteKit
+import SceneKit
 
 struct WatchDialog: Identifiable {
     let id: Int
 }
 
+/// Hosts the renderer's SceneKit scene in the SceneKit host Apple supports on watchOS.
+/// WKInterfaceSCNScene is the documented path; SK3DNode inside a SwiftUI SpriteView never
+/// presented geometry, which showed up as a black screen on device and a bare clear colour
+/// in the simulator.
+struct WatchSceneView: WKInterfaceObjectRepresentable {
+    let scene: SCNScene?
+
+    func makeWKInterfaceObject(context: Context) -> WKInterfaceSCNScene {
+        let object = WKInterfaceSCNScene()
+        object.preferredFramesPerSecond = 30
+        object.antialiasingMode = .none
+        object.autoenablesDefaultLighting = false
+        object.scene = scene
+        return object
+    }
+
+    func updateWKInterfaceObject(_ object: WKInterfaceSCNScene, context: Context) {
+        if object.scene !== scene { object.scene = scene }
+    }
+}
+
 @MainActor
 final class WatchGameController: ObservableObject {
     let bridge = WatchEngineBridge()
-    @Published var scene: SKScene?
+    @Published var scene: SCNScene?
     @Published var activeDialog: WatchDialog?
     @Published var errorText: String?
     @Published var inGame = false
@@ -48,9 +70,9 @@ final class WatchGameController: ObservableObject {
 
     private func renderFrame() {
         guard let nextScene = bridge.updateAndRenderScene() else { return }
-        // The renderer keeps one long-lived SKScene and only swaps its contents per frame.
-        // Reassigning the same object would still make SwiftUI tear down and rebuild SpriteView,
-        // so only publish when the scene instance actually changes.
+        // The renderer keeps one long-lived SCNScene and only swaps its contents per frame.
+        // Reassigning the same object would still rebuild the host view, so only publish
+        // when the scene instance actually changes.
         if scene !== nextScene { scene = nextScene }
         if inGame != bridge.inGame { inGame = bridge.inGame }
     }
