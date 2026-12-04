@@ -113,7 +113,7 @@ struct EngineState {
                 luminance += value;
                 if (value != 0) nonBlack++;
             }
-            NSLog(@"MCPE_RENDER frame=%llu pixels=%lu nonBlack=%lu luminance=%lu", (unsigned long long)diagnosticFrame, (unsigned long)(_engine.pixels.size() / 4), (unsigned long)nonBlack, (unsigned long)luminance);
+            NSLog(@"MCPE_RENDER frame=%llu pixels=%lu nonBlack=%lu luminance=%lu invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, (unsigned long)(_engine.pixels.size() / 4), (unsigned long)nonBlack, (unsigned long)luminance, (unsigned long long)WatchGLInvalidVertexReads());
         }
         diagnosticFrame++;
         CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();

@@ -16,6 +16,7 @@ int WatchGLEndFrame(uint8_t* pixels, int byteCount);
 void WatchGLDestroyContext(void);
 int WatchGLWidth(void);
 int WatchGLHeight(void);
+uint64_t WatchGLInvalidVertexReads(void);
 
 #ifdef __cplusplus
 }
