@@ -2,7 +2,6 @@
 #define MCPE_WATCH_METAL_TYPES_H
 
 #include <simd/simd.h>
-#include <stdint.h>
 
 typedef struct {
     matrix_float4x4 projectionMatrix;
@@ -17,13 +16,13 @@ typedef struct {
     float fogEnd;
     float fogDensity;
     float alphaRef;
-    uint32_t fogMode;
-    uint32_t lightingEnabled;
-    uint32_t lightEnabled[2];
-    uint32_t fogEnabled;
-    uint32_t alphaFunc;
-    uint32_t alphaTestEnabled;
-    uint32_t textureEnabled;
+    unsigned int fogMode;
+    unsigned int lightingEnabled;
+    unsigned int lightEnabled[2];
+    unsigned int fogEnabled;
+    unsigned int alphaFunc;
+    unsigned int alphaTestEnabled;
+    unsigned int textureEnabled;
 } WatchMetalUniforms;
 
 #endif
