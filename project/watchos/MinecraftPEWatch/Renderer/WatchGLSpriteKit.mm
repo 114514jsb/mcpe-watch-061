@@ -2,9 +2,7 @@
 #import <SceneKit/SceneKit.h>
 #import <Foundation/Foundation.h>
 #include "WatchGLRenderer.h"
-#include "WatchMetalTypes.h"
 #include <GLES/gl.h>
-#include <simd/simd.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -15,14 +13,6 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
-
-@interface WatchSCNProgramDelegate : NSObject<SCNProgramDelegate>
-@end
-@implementation WatchSCNProgramDelegate
-- (void)program:(SCNProgram*)program handleError:(NSError*)error {
-    NSLog(@"MCPE_SCENE_SHADER error: %@",error);
-}
-@end
 
 namespace {
 struct Vec4 { float x=0,y=0,z=0,w=1; };
@@ -54,8 +44,11 @@ static Mat4 rotation(float angle,float x,float y,float z){
     result.m[8]=z*x*inverse+y*s;result.m[9]=z*y*inverse-x*s;result.m[10]=z*z*inverse+c;
     return result;
 }
-static matrix_float4x4 toSIMD(const Mat4& matrix){matrix_float4x4 result;std::memcpy(&result,matrix.m,sizeof(result));return result;}
-static vector_float4 toSIMD(const Vec4& value){return(vector_float4){value.x,value.y,value.z,value.w};}
+static float clampf(float value,float low,float high){return std::max(low,std::min(high,value));}
+static Vec4 normalized3(Vec4 value){float length=std::sqrt(value.x*value.x+value.y*value.y+value.z*value.z);if(length){value.x/=length;value.y/=length;value.z/=length;}value.w=0;return value;}
+static Vec4 operator+(const Vec4& a,const Vec4& b){return{a.x+b.x,a.y+b.y,a.z+b.z,a.w+b.w};}
+static Vec4 operator*(const Vec4& a,const Vec4& b){return{a.x*b.x,a.y*b.y,a.z*b.z,a.w*b.w};}
+static Vec4 operator*(const Vec4& a,float b){return{a.x*b,a.y*b,a.z*b,a.w*b};}
 
 struct PointerState{GLint size=3;GLenum type=GL_FLOAT;GLsizei stride=0;const void* pointer=nullptr;GLuint buffer=0;bool enabled=false;};
 struct TextureState{
@@ -68,6 +61,29 @@ struct BufferState{std::vector<uint8_t> bytes;};
 struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specular{1,1,1,1};};
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
+
+// Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
+// Only alpha test lives here; lighting, fog and projection are baked on the CPU.
+// mcpeAlphaFunc is a GLenum constant, mcpeAlphaRef the glAlphaFunc reference value.
+static NSString* const kAlphaTestModifier=
+    @"#pragma arguments\n"
+    @"float mcpeAlphaRef;\n"
+    @"int mcpeAlphaFunc;\n"
+    @"int mcpeAlphaTest;\n"
+    @"#pragma transparent\n"
+    @"#pragma body\n"
+    @"if (mcpeAlphaTest != 0) {\n"
+    @"    float a = _output.color.a;\n"
+    @"    bool keep = true;\n"
+    @"    if (mcpeAlphaFunc == 0x0200) keep = false;\n"
+    @"    else if (mcpeAlphaFunc == 0x0201) keep = a < mcpeAlphaRef;\n"
+    @"    else if (mcpeAlphaFunc == 0x0202) keep = abs(a - mcpeAlphaRef) < 0.00001;\n"
+    @"    else if (mcpeAlphaFunc == 0x0203) keep = a <= mcpeAlphaRef;\n"
+    @"    else if (mcpeAlphaFunc == 0x0204) keep = a > mcpeAlphaRef;\n"
+    @"    else if (mcpeAlphaFunc == 0x0205) keep = abs(a - mcpeAlphaRef) >= 0.00001;\n"
+    @"    else if (mcpeAlphaFunc == 0x0206) keep = a >= mcpeAlphaRef;\n"
+    @"    if (!keep) discard_fragment();\n"
+    @"}\n";
 
 class Context{
 public:
@@ -94,8 +110,6 @@ public:
     GLint viewport[4]={0,0,0,0},scissor[4]={0,0,0,0};
     std::unordered_map<GLenum,bool> caps;
 
-    SCNProgram* program=nil;
-    WatchSCNProgramDelegate* programDelegate=nil;
     SKScene* outerScene=nil;
     SCNScene* currentScene=nil;
     SK3DNode* currentDisplay=nil;
@@ -105,16 +119,11 @@ public:
 
     bool initialize(int w,int h){
         width=w;height=h;
-        program=[SCNProgram program];
-        program.vertexFunctionName=@"watchSceneVertex";
-        program.fragmentFunctionName=@"watchSceneFragment";
-        programDelegate=[[WatchSCNProgramDelegate alloc]init];
-        program.delegate=programDelegate;
         std::vector<uint8_t> white={255,255,255,255};
         whiteTexture=makeTexture(1,1,white);
         beginFrame();
         NSLog(@"MCPE_SCENE_GPU initialized SpriteKit + SceneKit size=%dx%d",width,height);
-        return program!=nil&&whiteTexture!=nil;
+        return whiteTexture!=nil;
     }
     void resize(int w,int h){width=std::max(1,w);height=std::max(1,h);}
     Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
@@ -135,7 +144,7 @@ public:
     }
     void beginFrame(){
         outerScene=[SKScene sceneWithSize:CGSizeMake(width,height)];
-        outerScene.scaleMode=SKSceneScaleModeResizeExact;
+        outerScene.scaleMode=SKSceneScaleModeResizeFill;
         outerScene.anchorPoint=CGPointZero;
         outerScene.backgroundColor=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         currentScene=nil;currentDisplay=nil;layerCount=0;drawSequence=0;
@@ -145,13 +154,15 @@ public:
         SCNScene* scene=[SCNScene scene];
         scene.background.contents=[SKColor clearColor];
         SCNCamera* camera=[SCNCamera camera];
-        camera.usesOrthographicProjection=YES;
-        camera.orthographicScale=100000;
-        camera.zNear=1;
-        camera.zFar=300000;
+        // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
+        // origin and the GL projection matrix is supplied directly as the projection transform.
+        camera.usesOrthographicProjection=NO;
+        camera.projectionTransform=sceneProjection();
+        camera.zNear=0.0001;
+        camera.zFar=1000000;
         SCNNode* cameraNode=[SCNNode node];
         cameraNode.camera=camera;
-        cameraNode.position=SCNVector3Make(0,0,100000);
+        cameraNode.position=SCNVector3Make(0,0,0);
         [scene.rootNode addChildNode:cameraNode];
         SK3DNode* display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
         display.scnScene=scene;
@@ -175,42 +186,72 @@ public:
         else if((mask&GL_COLOR_BUFFER_BIT)&&!currentScene)newLayer();
     }
 
-    WatchMetalUniforms makeUniforms(bool hasTexture,const TextureState* texture){
-        WatchMetalUniforms uniforms{};
-        uniforms.projectionMatrix=toSIMD(projectionStack.back());
-        uniforms.modelViewMatrix=toSIMD(modelViewStack.back());
-        uniforms.textureMatrix=toSIMD(textureStack.back());
-        uniforms.globalAmbient=toSIMD(globalAmbient);uniforms.fogColor=toSIMD(fogColor);
+    // Converts the current GL projection matrix into a SceneKit/Metal clip-space projection.
+    // OpenGL ES clip depth spans -w...w; Metal spans 0...w, so z is remapped by (z + w) * 0.5.
+    SCNMatrix4 sceneProjection() const {
+        Mat4 result=projectionStack.back();
+        // z' = 0.5 * z + 0.5 * w  (row 2 of the matrix, column-major storage)
+        for(int column=0;column<4;column++){
+            result.m[column*4+2]=result.m[column*4+2]*0.5f+result.m[column*4+3]*0.5f;
+        }
+        SCNMatrix4 projection;
+        std::memcpy(&projection,result.m,sizeof(projection));
+        return projection;
+    }
+
+    // OpenGL ES 1 fixed-function lighting is evaluated per vertex, so it is baked on the CPU
+    // exactly like the software rasterizer did, instead of needing a custom vertex shader.
+    Vec4 litColor(const Vec4& base,const Vec4& viewPosition,const Vec4& normal) const {
+        if(!caps[GL_LIGHTING])return base;
+        Vec4 n=normalized3(modelViewStack.back()*normal);
+        Vec4 light=globalAmbient;
         for(int index=0;index<2;index++){
-            uniforms.lightPosition[index]=toSIMD(lights[index].position);
-            uniforms.lightAmbient[index]=toSIMD(lights[index].ambient);
-            uniforms.lightDiffuse[index]=toSIMD(lights[index].diffuse);
-            uniforms.lightEnabled[index]=caps[GL_LIGHT0+index]?1:0;
+            if(!caps[GL_LIGHT0+index])continue;
+            Vec4 direction=lights[index].position;
+            if(direction.w!=0)direction={direction.x-viewPosition.x,direction.y-viewPosition.y,direction.z-viewPosition.z,0};
+            direction=normalized3(direction);
+            float diffuse=std::max(0.f,n.x*direction.x+n.y*direction.y+n.z*direction.z);
+            light=light+lights[index].ambient+lights[index].diffuse*diffuse;
         }
-        uniforms.fogStart=fogStart;uniforms.fogEnd=fogEnd;uniforms.fogDensity=fogDensity;uniforms.alphaRef=alphaRef;
-        uniforms.fogMode=fogMode;uniforms.lightingEnabled=caps[GL_LIGHTING]?1:0;uniforms.fogEnabled=caps[GL_FOG]?1:0;
-        uniforms.alphaFunc=alphaFunc;uniforms.alphaTestEnabled=caps[GL_ALPHA_TEST]?1:0;uniforms.textureEnabled=hasTexture?1:0;
-        if(texture){
-            BOOL linear=texture->magFilter==GL_LINEAR;
-            BOOL clamp=texture->wrapS==GL_CLAMP_TO_EDGE&&texture->wrapT==GL_CLAMP_TO_EDGE;
-            uniforms.samplerMode=(linear?1:0)|(clamp?2:0);
+        Vec4 result=base*light;
+        result.x=clampf(result.x,0,1);result.y=clampf(result.y,0,1);
+        result.z=clampf(result.z,0,1);result.w=clampf(result.w,0,1);
+        return result;
+    }
+
+    // Fog is applied after the texture multiply, so it cannot be folded into the vertex colour.
+    // SceneKit's built-in fog is used instead and driven from the GL fog state.
+    void applyFog(SCNScene* scene) const {
+        if(!caps[GL_FOG]){scene.fogColor=[SKColor clearColor];scene.fogStartDistance=0;scene.fogEndDistance=0;scene.fogDensityExponent=0;return;}
+        scene.fogColor=[SKColor colorWithRed:fogColor.x green:fogColor.y blue:fogColor.z alpha:fogColor.w];
+        if(fogMode==GL_LINEAR){
+            // SceneKit linear fog matches glFogf(GL_FOG_START/GL_FOG_END) directly.
+            scene.fogStartDistance=fogStart;
+            scene.fogEndDistance=fogEnd;
+            scene.fogDensityExponent=1;
+        }else{
+            // GL_EXP / GL_EXP2 use density; SceneKit models this with an exponent on the distance.
+            scene.fogStartDistance=0;
+            scene.fogEndDistance=0;
+            scene.fogDensityExponent=fogMode==GL_EXP2?2:1;
         }
-        if(caps[GL_POLYGON_OFFSET_FILL]||caps[GL_POLYGON_OFFSET_LINE]){
-            uniforms.depthBias=polygonUnits*0.00001f;
-            uniforms.slopeBias=polygonFactor*0.00001f;
-        }
-        return uniforms;
     }
 
     SCNGeometrySource* geometrySource(NSData* data,SCNGeometrySourceSemantic semantic,NSInteger count,NSInteger components){
         return[SCNGeometrySource geometrySourceWithData:data semantic:semantic vectorCount:count floatComponents:YES componentsPerVector:components bytesPerComponent:sizeof(float) dataOffset:0 dataStride:components*sizeof(float)];
     }
-    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture,const WatchMetalUniforms& uniforms){
+    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture){
         SCNMaterial* material=[SCNMaterial material];
-        material.program=program;
-        [material setValue:[NSData dataWithBytes:&uniforms length:sizeof(uniforms)] forKey:@"uniforms"];
-        SCNMaterialProperty* colorTexture=[SCNMaterialProperty materialPropertyWithContents:hasTexture?texture->texture:whiteTexture];
-        [material setValue:colorTexture forKey:@"colorTexture"];
+        // Unlit: lighting is already baked into the vertex colours on the CPU.
+        material.lightingModelName=SCNLightingModelConstant;
+        material.diffuse.contents=hasTexture?texture->texture:whiteTexture;
+        if(hasTexture){
+            BOOL linear=texture->magFilter==GL_LINEAR;
+            material.diffuse.magnificationFilter=linear?SCNFilterModeLinear:SCNFilterModeNearest;
+            material.diffuse.minificationFilter=texture->minFilter==GL_LINEAR?SCNFilterModeLinear:SCNFilterModeNearest;
+            material.diffuse.wrapS=texture->wrapS==GL_CLAMP_TO_EDGE?SCNWrapModeClampToEdge:SCNWrapModeRepeat;
+            material.diffuse.wrapT=texture->wrapT==GL_CLAMP_TO_EDGE?SCNWrapModeClampToEdge:SCNWrapModeRepeat;
+        }
         material.readsFromDepthBuffer=caps[GL_DEPTH_TEST]&&depthFunc!=GL_ALWAYS;
         material.writesToDepthBuffer=depthMask;
         material.doubleSided=!caps[GL_CULL_FACE];
@@ -225,6 +266,13 @@ public:
         if(colorMask[2])mask|=SCNColorMaskBlue;
         if(colorMask[3])mask|=SCNColorMaskAlpha;
         material.colorBufferWriteMask=mask;
+        // Alpha test is the only piece that still needs GPU code, via a public shader modifier.
+        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS){
+            material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:kAlphaTestModifier};
+            [material setValue:@(alphaRef) forKey:@"mcpeAlphaRef"];
+            [material setValue:@((int)alphaFunc) forKey:@"mcpeAlphaFunc"];
+            [material setValue:@(1) forKey:@"mcpeAlphaTest"];
+        }
         return material;
     }
 
@@ -247,29 +295,55 @@ public:
     void draw(GLenum mode,GLint first,GLsizei count){
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
         ensureLayer();
+        const Mat4& modelView=modelViewStack.back();
+        const Mat4& textureMatrix=textureStack.back();
+        // The GL projection can change between draws (glMatrixMode/glLoadMatrixf), so refresh it.
+        if(currentDisplay&&currentDisplay.pointOfView&&currentDisplay.pointOfView.camera)
+            currentDisplay.pointOfView.camera.projectionTransform=sceneProjection();
+        // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
+        // nudging view-space depth toward the camera, since SceneKit exposes no polygon offset.
+        float depthBias=0;
+        if(caps[GL_POLYGON_OFFSET_FILL]||caps[GL_POLYGON_OFFSET_LINE])
+            depthBias=-(polygonUnits*0.00001f+polygonFactor*0.00001f);
         std::vector<float> positions,normals,colors,uvs;
         positions.reserve(count*3);normals.reserve(count*3);colors.reserve(count*4);uvs.reserve(count*2);
         for(int index=0;index<count;index++){
             CPUVertex value=vertexAt(first+index);
-            positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
+            // Transform to view space here; SceneKit applies the projection via projectionTransform.
+            Vec4 view=modelView*Vec4{value.position[0],value.position[1],value.position[2],1};
+            positions.insert(positions.end(),{view.x,view.y,view.z+depthBias});
             normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
-            colors.insert(colors.end(),{value.color[0],value.color[1],value.color[2],value.color[3]});
-            uvs.insert(uvs.end(),{value.uv[0],value.uv[1]});
+            // glColor is the fallback when no colour array is bound, matching the software rasterizer.
+            Vec4 base=color.enabled
+                ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
+                :currentColor;
+            // Named vertexNormal to avoid shadowing the `normal` PointerState member.
+            Vec4 vertexNormal=normal.enabled
+                ?Vec4{value.normal[0],value.normal[1],value.normal[2],0}
+                :currentNormal;
+            Vec4 lit=litColor(base,view,vertexNormal);
+            colors.insert(colors.end(),{lit.x,lit.y,lit.z,lit.w});
+            // Apply the texture matrix on the CPU; no shader needed for it.
+            Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
+            uvs.insert(uvs.end(),{uv.x,uv.y});
         }
         std::vector<uint32_t> indices;
         SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
         if(mode==GL_TRIANGLES||mode==GL_TRIANGLE_STRIP||mode==GL_LINES||mode==GL_LINE_STRIP||mode==GL_POINTS){
-            for(int index=0;index<count;index++)indices.push_back(index);
+            for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
             if(mode==GL_TRIANGLE_STRIP)primitive=SCNGeometryPrimitiveTypeTriangleStrip;
             else if(mode==GL_LINES||mode==GL_LINE_STRIP)primitive=SCNGeometryPrimitiveTypeLine;
             else if(mode==GL_POINTS)primitive=SCNGeometryPrimitiveTypePoint;
         }else if(mode==GL_QUADS){
-            for(int index=0;index+3<count;index+=4){indices.insert(indices.end(),{index,index+1,index+2,index,index+2,index+3});}
+            for(int index=0;index+3<count;index+=4){
+                uint32_t base=(uint32_t)index;
+                indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
+            }
         }else if(mode==GL_TRIANGLE_FAN){
-            for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0,(uint32_t)index,(uint32_t)index+1});
+            for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
         }else if(mode==GL_LINE_LOOP){
             primitive=SCNGeometryPrimitiveTypeLine;
-            for(int index=0;index<count;index++)indices.insert(indices.end(),{index,(uint32_t)((index+1)%count)});
+            for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
         }else return;
         if(indices.empty())return;
         NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
@@ -287,12 +361,12 @@ public:
         [geometry setBoundingBoxMin:&minimum max:&maximum];
         auto textureIterator=textures.find(boundTexture);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        WatchMetalUniforms uniforms=makeUniforms(hasTexture,hasTexture?&textureIterator->second:nullptr);
-        geometry.materials=@[makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,uniforms)];
+        geometry.materials=@[makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr)];
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
         node.renderingOrder=drawSequence++;
         node.castsShadow=NO;
         [currentScene.rootNode addChildNode:node];
+        applyFog(currentScene);
         drawCalls++;
     }
 

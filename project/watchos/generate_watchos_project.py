@@ -198,8 +198,8 @@ def main():
     ]:
         project.add_file(relative,tree="SDKROOT",target_name=TARGET,force=True,file_options=FileOptions(embed_framework=False,code_sign_on_copy=False))
     for path in sorted((HERE / "MinecraftPEWatch").rglob("*")):
-        if path.is_file() and path.name in {"WatchGLSoftware.cpp", "WatchGLMetal.mm"}:
-            continue  # Reference and direct-Metal experiment; neither is linked into watchOS.
+        if path.is_file() and path.name in {"WatchGLSoftware.cpp", "WatchGLMetal.mm", "WatchGLShaders.metal"}:
+            continue  # Reference, direct-Metal experiment and the retired SCNProgram shader; none is linked into watchOS.
         if path.is_file() and path.suffix in {".swift",".mm",".cpp",".h",".metal"}:
             relative_path = path.relative_to(HERE).as_posix()
             project.add_file(relative_path,target_name=TARGET,force=True)
