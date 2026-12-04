@@ -52,7 +52,6 @@ jobs:
             echo 'Simulator app was not produced' >&2
             exit 1
           fi
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/MCPEWatch-simulator-app.zip
           xcrun simctl install "$UDID" "$APP_PATH"
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
@@ -77,6 +76,7 @@ jobs:
             echo 'Watch app exited during the smoke test; inspect uploaded logs.' >&2
             exit 1
           fi
+          grep 'MCPE_RENDER frame=.*pixels' logs/app-console.log | tail -20 || true
 
       - name: Verify rendered frames are not black
         run: |
@@ -100,7 +100,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
           path: |
-            build/MCPEWatch-simulator-app.zip
             build/runtimes.json
             build/devicetypes.json
             logs/*.log
