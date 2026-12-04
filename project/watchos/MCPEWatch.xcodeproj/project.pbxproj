@@ -44,7 +44,6 @@
 		042A91B216B17517007ABBC6 /* TextBox.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 042A91AB16B17517007ABBC6 /* TextBox.cpp */; };
 		044129071682FF9600B70EE6 /* MouseHandler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 044129061682FF9600B70EE6 /* MouseHandler.cpp */; };
 		045544D4BF33E4E1ED6AE267 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9643468D810678517C68FD6F /* Assets.xcassets */; };
-		12AB47A7BE7A8C1677C4CA09 /* WatchGLShaders.metal in Sources */ = {isa = PBXBuildFile; fileRef = FA534A03A6B87D1A65FE585F /* WatchGLShaders.metal */; };
 		1DBE4BCA9ABE8ABBEBC66D69 /* sun.png in Resources */ = {isa = PBXBuildFile; fileRef = 9A2B44A183D78AA6A03116A6 /* sun.png */; };
 		23504868A22388116835DC7D /* WatchGLSpriteKit.mm in Sources */ = {isa = PBXBuildFile; fileRef = 7ECC4B26958BE3C19371F786 /* WatchGLSpriteKit.mm */; };
 		30824F03B013DDED94A69EAA /* al.h in Headers */ = {isa = PBXBuildFile; fileRef = 1E5E4C1DA46DEE1CF4402224 /* al.h */; };
@@ -5997,7 +5996,6 @@
 				760C415E9CB8D9799B055642 /* AppPlatform_watchOS.mm in Sources */,
 				80ED4115995127BC7A613893 /* WatchOpenAL.mm in Sources */,
 				A16142ADBDAEF27AF297B94F /* MinecraftPEWatchApp.swift in Sources */,
-				12AB47A7BE7A8C1677C4CA09 /* WatchGLShaders.metal in Sources */,
 				23504868A22388116835DC7D /* WatchGLSpriteKit.mm in Sources */,
 				D34443E28A71E173AB868847 /* WatchEngineBridge.mm in Sources */,
 				594E4AFFB8A75873FD703793 /* WatchGameController.swift in Sources */,
