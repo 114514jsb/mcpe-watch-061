@@ -1,5 +1,5 @@
 import SwiftUI
-import Foundation
+import SpriteKit
 
 struct WatchGameView: View {
     @StateObject private var controller = WatchGameController()
@@ -10,10 +10,8 @@ struct WatchGameView: View {
         GeometryReader { geometry in
             ZStack {
                 Color.black.ignoresSafeArea()
-                if let image = controller.frameImage {
-                    Image(decorative: image, scale: 1)
-                        .resizable()
-                        .interpolation(.none)
+                if let scene = controller.scene {
+                    SpriteView(scene: scene, isPaused: false, preferredFramesPerSecond: 30)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .simultaneousGesture(

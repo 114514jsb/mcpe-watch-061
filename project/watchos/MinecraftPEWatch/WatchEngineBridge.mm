@@ -37,7 +37,7 @@ struct EngineState {
     if (_running) return YES;
     NSLog(@"MCPE_RENDER start width=%d height=%d", width, height);
     if (!WatchGLCreateContext(width, height)) {
-        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"软件渲染器初始化失败"}];
+        if (error) *error = [NSError errorWithDomain:@"MCPEWatch" code:1 userInfo:@{NSLocalizedDescriptionKey: @"SpriteKit / SceneKit GPU 渲染器初始化失败"}];
         return NO;
     }
     _renderWidth = width;
@@ -94,8 +94,8 @@ struct EngineState {
     [[NSNotificationCenter defaultCenter] postNotificationName:MCPEWatchStateNotification object:nil];
 }
 
-- (CGImageRef)updateAndRender {
-    if (!_running || !_engine.app) return nullptr;
+- (SKScene*)updateAndRenderScene {
+    if (!_running || !_engine.app) return nil;
     @autoreleasepool {
         static uint64_t diagnosticFrame = 0;
         BOOL shouldLog = diagnosticFrame < 3 || diagnosticFrame % 30 == 0;
@@ -104,31 +104,10 @@ struct EngineState {
         WatchGLBeginFrame();
         _engine.app->update();
         WatchGLStage("final");
-        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started);
-        if (!WatchGLEndFrame(_engine.pixels.data(), (int)_engine.pixels.size())) {
-            NSLog(@"MCPE_RENDER framebuffer copy failed");
-            return nullptr;
-        }
-        if (shouldLog) {
-            NSUInteger nonBlack = 0;
-            NSUInteger luminance = 0;
-            for (size_t i = 0; i < _engine.pixels.size(); i += 4) {
-                NSUInteger value = _engine.pixels[i] + _engine.pixels[i + 1] + _engine.pixels[i + 2];
-                luminance += value;
-                if (value != 0) nonBlack++;
-            }
-            NSLog(@"MCPE_RENDER frame=%llu pixels=%lu nonBlack=%lu luminance=%lu invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, (unsigned long)(_engine.pixels.size() / 4), (unsigned long)nonBlack, (unsigned long)luminance, (unsigned long long)WatchGLInvalidVertexReads());
-        }
+        if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started, (unsigned long long)WatchGLInvalidVertexReads());
+        SKScene* scene = (__bridge SKScene*)WatchGLGetScene();
         diagnosticFrame++;
-        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-        NSData* data = [NSData dataWithBytes:_engine.pixels.data() length:_engine.pixels.size()];
-        CGDataProviderRef provider = CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
-        CGImageRef image = CGImageCreate(_renderWidth, _renderHeight, 8, 32, _renderWidth * 4,
-            colorSpace, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, provider,
-            nullptr, false, kCGRenderingIntentDefault);
-        CGDataProviderRelease(provider);
-        CGColorSpaceRelease(colorSpace);
-        return image;
+        return scene;
     }
 }
 

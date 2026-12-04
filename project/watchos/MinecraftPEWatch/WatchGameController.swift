@@ -1,5 +1,6 @@
 import SwiftUI
 import WatchKit
+import SpriteKit
 
 struct WatchDialog: Identifiable {
     let id: Int
@@ -8,7 +9,7 @@ struct WatchDialog: Identifiable {
 @MainActor
 final class WatchGameController: ObservableObject {
     let bridge = WatchEngineBridge()
-    @Published var frameImage: CGImage?
+    @Published var scene: SKScene?
     @Published var activeDialog: WatchDialog?
     @Published var errorText: String?
     @Published var inGame = false
@@ -46,8 +47,8 @@ final class WatchGameController: ObservableObject {
     }
 
     private func renderFrame() {
-        guard let image = bridge.updateAndRender() else { return }
-        frameImage = image
+        guard let nextScene = bridge.updateAndRenderScene() else { return }
+        scene = nextScene
         if inGame != bridge.inGame { inGame = bridge.inGame }
     }
 
