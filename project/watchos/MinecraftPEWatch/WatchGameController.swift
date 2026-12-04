@@ -48,7 +48,10 @@ final class WatchGameController: ObservableObject {
 
     private func renderFrame() {
         guard let nextScene = bridge.updateAndRenderScene() else { return }
-        scene = nextScene
+        // The renderer keeps one long-lived SKScene and only swaps its contents per frame.
+        // Reassigning the same object would still make SwiftUI tear down and rebuild SpriteView,
+        // so only publish when the scene instance actually changes.
+        if scene !== nextScene { scene = nextScene }
         if inGame != bridge.inGame { inGame = bridge.inGame }
     }
 

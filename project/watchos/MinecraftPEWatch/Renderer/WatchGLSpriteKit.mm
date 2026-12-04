@@ -62,6 +62,14 @@ struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specu
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
 
+// One SK3DNode plus the SceneKit scene and camera it draws. Layers are pooled and reused so the
+// scene graph that SpriteKit renders stays alive across frames instead of being rebuilt.
+struct Layer{
+    SCNScene* scene=nil;
+    SCNNode* cameraNode=nil;
+    SK3DNode* display=nil;
+};
+
 // Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
 // Only alpha test lives here; lighting, fog and projection are baked on the CPU.
 // mcpeAlphaFunc is a GLenum constant, mcpeAlphaRef the glAlphaFunc reference value.
@@ -114,6 +122,7 @@ public:
     SCNScene* currentScene=nil;
     SK3DNode* currentDisplay=nil;
     SKTexture* whiteTexture=nil;
+    std::vector<Layer> layerPool;
     NSInteger layerCount=0;
     NSInteger drawSequence=0;
 
@@ -125,7 +134,15 @@ public:
         NSLog(@"MCPE_SCENE_GPU initialized SpriteKit + SceneKit size=%dx%d",width,height);
         return whiteTexture!=nil;
     }
-    void resize(int w,int h){width=std::max(1,w);height=std::max(1,h);}
+    void resize(int w,int h){
+        width=std::max(1,w);height=std::max(1,h);
+        // The scene and its SK3DNode viewports are long-lived, so they must follow a resize.
+        if(outerScene)outerScene.size=CGSizeMake(width,height);
+        for(Layer& layer:layerPool){
+            layer.display.viewportSize=CGSizeMake(width,height);
+            layer.display.position=CGPointMake(width*0.5,height*0.5);
+        }
+    }
     Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
     std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
 
@@ -142,45 +159,68 @@ public:
         if(space)CGColorSpaceRelease(space);
         return result;
     }
+    // The outer SKScene is created once and kept for the lifetime of the context. Rebuilding it
+    // every frame made SpriteView tear down and recreate its whole render tree 30 times a second,
+    // so nothing ever survived long enough to be presented.
     void beginFrame(){
-        outerScene=[SKScene sceneWithSize:CGSizeMake(width,height)];
-        outerScene.scaleMode=SKSceneScaleModeResizeFill;
-        outerScene.anchorPoint=CGPointZero;
+        if(!outerScene){
+            outerScene=[SKScene sceneWithSize:CGSizeMake(width,height)];
+            outerScene.scaleMode=SKSceneScaleModeResizeFill;
+            outerScene.anchorPoint=CGPointZero;
+        }
         outerScene.backgroundColor=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
-        currentScene=nil;currentDisplay=nil;layerCount=0;drawSequence=0;
+        releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
     }
+
+    // Detaches this frame's layers from the scene and clears their geometry, keeping the layer
+    // objects themselves for the next frame. The camera node must survive, since the layer is reused.
+    void releaseLayers(){
+        for(Layer& layer:layerPool){
+            for(SCNNode* child in layer.scene.rootNode.childNodes){
+                if(child!=layer.cameraNode)[child removeFromParentNode];
+            }
+            if(layer.display.parent)[layer.display removeFromParent];
+        }
+        currentScene=nil;currentDisplay=nil;layerCount=0;drawSequence=0;
+    }
+
     void newLayer(){
-        SCNScene* scene=[SCNScene scene];
-        scene.background.contents=[SKColor clearColor];
-        SCNCamera* camera=[SCNCamera camera];
-        // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
-        // origin and the GL projection matrix is supplied directly as the projection transform.
-        camera.usesOrthographicProjection=NO;
-        camera.projectionTransform=sceneProjection();
-        camera.zNear=0.0001;
-        camera.zFar=1000000;
-        SCNNode* cameraNode=[SCNNode node];
-        cameraNode.camera=camera;
-        cameraNode.position=SCNVector3Make(0,0,0);
-        [scene.rootNode addChildNode:cameraNode];
-        SK3DNode* display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
-        display.scnScene=scene;
-        display.pointOfView=cameraNode;
-        display.autoenablesDefaultLighting=NO;
-        display.playing=NO;
-        display.loops=NO;
-        display.position=CGPointMake(width*0.5,height*0.5);
-        display.zPosition=layerCount++;
-        [outerScene addChild:display];
-        currentScene=scene;currentDisplay=display;
+        if((size_t)layerCount>=layerPool.size()){
+            Layer layer;
+            layer.scene=[SCNScene scene];
+            layer.scene.background.contents=[SKColor clearColor];
+            SCNCamera* camera=[SCNCamera camera];
+            // Vertices are pre-transformed to view space on the CPU, so the camera sits at the
+            // origin and the GL projection matrix is supplied directly as the projection transform.
+            camera.usesOrthographicProjection=NO;
+            camera.zNear=0.0001;
+            camera.zFar=1000000;
+            layer.cameraNode=[SCNNode node];
+            layer.cameraNode.camera=camera;
+            layer.cameraNode.position=SCNVector3Make(0,0,0);
+            [layer.scene.rootNode addChildNode:layer.cameraNode];
+            layer.display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
+            layer.display.scnScene=layer.scene;
+            layer.display.pointOfView=layer.cameraNode;
+            layer.display.autoenablesDefaultLighting=NO;
+            layer.display.playing=NO;
+            layer.display.loops=NO;
+            layer.display.position=CGPointMake(width*0.5,height*0.5);
+            layerPool.push_back(layer);
+        }
+        Layer& layer=layerPool[(size_t)layerCount];
+        layer.cameraNode.camera.projectionTransform=sceneProjection();
+        layer.display.zPosition=layerCount;
+        [outerScene addChild:layer.display];
+        layerCount++;
+        currentScene=layer.scene;currentDisplay=layer.display;
     }
     void ensureLayer(){if(!currentScene)newLayer();}
     void clear(GLbitfield mask){
         if(mask&GL_COLOR_BUFFER_BIT){
-            [outerScene removeAllChildren];
+            releaseLayers();
             outerScene.backgroundColor=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
-            currentScene=nil;currentDisplay=nil;layerCount=0;
         }
         if(mask&GL_DEPTH_BUFFER_BIT)newLayer();
         else if((mask&GL_COLOR_BUFFER_BIT)&&!currentScene)newLayer();
