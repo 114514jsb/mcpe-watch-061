@@ -326,7 +326,7 @@ public:
         static BOOL enabled=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
         if(!enabled||!outerScene)return;
         if(!probeCameraNode)prepareProbe();
-        if(probeCameraNode.parent!=outerScene.rootNode)[outerScene.rootNode addChildNode:probeCameraNode];
+        if(probeCameraNode.parentNode!=outerScene.rootNode)[outerScene.rootNode addChildNode:probeCameraNode];
         SCNMaterial* material=[SCNMaterial material];
         material.lightingModelName=SCNLightingModelConstant;
         material.diffuse.contents=[SKColor magentaColor];
