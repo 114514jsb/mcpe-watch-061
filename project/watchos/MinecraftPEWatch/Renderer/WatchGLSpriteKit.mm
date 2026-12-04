@@ -65,6 +65,9 @@ struct BufferState{std::vector<uint8_t> bytes;};
 struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specular{1,1,1,1};};
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
+// A vertex after the model-view transform, carrying everything the CPU has to interpolate when
+// it clips the primitive against the near plane.
+struct ClipVertex{Vec4 view;float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
 
 class Context{
 public:
@@ -80,6 +83,7 @@ public:
     GLenum error=GL_NO_ERROR;
     GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;
     uint64_t invalidVertexReads=0,diagnosticFrame=0,drawCalls=0;
+    uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
@@ -96,6 +100,9 @@ public:
     SKTexture* whiteTexture=nil;
     NSInteger layerCount=0;
     NSInteger drawSequence=0;
+    // The frustum the CPU projects into. It must match the camera the host renders with.
+    float cameraNear=0.1f,cameraFar=2000.0f,cameraFovDegrees=60.0f;
+    std::vector<ClipVertex> sourceVertices,clippedVertices;
 
     bool initialize(int w,int h){
         width=w;height=h;
@@ -134,9 +141,9 @@ public:
             // background but no geometry, while the same geometry rendered through a native
             // camera appears correctly. The GL projection is therefore applied on the CPU instead.
             SCNCamera* camera=[SCNCamera camera];
-            camera.fieldOfView=60;
-            camera.zNear=0.1;
-            camera.zFar=100000;
+            camera.fieldOfView=cameraFovDegrees;
+            camera.zNear=cameraNear;
+            camera.zFar=cameraFar;
             cameraNode=[SCNNode node];
             cameraNode.camera=camera;
             cameraNode.position=SCNVector3Make(0,0,0);
@@ -145,6 +152,7 @@ public:
         outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
+        orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;
     }
 
     // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
@@ -170,26 +178,39 @@ public:
         if(mask&GL_DEPTH_BUFFER_BIT)newLayer();
     }
 
-    // Projects a view-space point through the current GL projection matrix and maps the result
-    // into the camera's own view space, so the native SceneKit camera can rasterize it.
+    // Projects a view-space point into the camera's own view space, so a native SceneKit camera
+    // can rasterize it. The GL projection matrix decides the screen position; the distance is
+    // kept at the real view depth so SceneKit's depth buffer and fog see what GL would have seen.
     //
-    // The GL matrix produces clip coordinates with x,y in -w..w and z in -w..w. Dividing by w gives
-    // NDC; those are rescaled back into a view-space frustum whose shape matches the camera's
-    // field of view, which lets SceneKit's own projection do the final perspective divide.
-    Vec4 projectToCamera(const Vec4& view,float nearPlane,float farPlane,float tanHalfFov,float aspect){
-        const Mat4& projection=projectionStack.back();
-        Vec4 clip=projection*view;
-        if(clip.w<=0.00001f)return {0,0,-1,0};
-        float inverse=1.0f/clip.w;
-        float ndcX=clip.x*inverse,ndcY=clip.y*inverse,ndcZ=clip.z*inverse;
-        // Depth in 0..1, then back to a positive distance in front of the camera.
-        float depth=ndcZ*0.5f+0.5f;
-        depth=clampf(depth,0,1);
-        float distance=nearPlane*farPlane/(farPlane-depth*(farPlane-nearPlane));
-        // At that distance, the frustum half-extents come from the NDC coordinates and the fov.
-        float halfHeight=distance*tanHalfFov;
-        float halfWidth=halfHeight*aspect;
-        return{ndcX*halfWidth,ndcY*halfHeight,-distance,1};
+    // Because the vertex is placed on the ray through its NDC position at that distance, the
+    // camera's own perspective divide reproduces the GL NDC coordinates exactly, whatever fov,
+    // aspect or near/far the game asked for.
+    Vec4 projectToCamera(const Vec4& view,const Vec4& clip,bool orthographic,float tanHalfFov,float aspect,float minimumDistance,float maximumDistance){
+        float inverse=clip.w>0.000001f?1.0f/clip.w:0.0f;
+        float ndcX=clip.x*inverse,ndcY=clip.y*inverse;
+        float distance;
+        if(orthographic){
+            // 2D layers must stay in front of the fog, so they are packed into a thin band just
+            // beyond the near plane instead of being pushed out to their real ortho depth.
+            float depth=clampf(clip.z*inverse*0.5f+0.5f,0,1);
+            distance=minimumDistance+depth*0.8f;
+        }else{
+            distance=clampf(-view.z,minimumDistance,maximumDistance);
+        }
+        return{ndcX*distance*tanHalfFov*aspect,ndcY*distance*tanHalfFov,-distance,1};
+    }
+
+    // Linear interpolation of every attribute, used when a primitive is clipped.
+    static ClipVertex lerpVertex(const ClipVertex& a,const ClipVertex& b,float t){
+        ClipVertex result;
+        result.view.x=a.view.x+(b.view.x-a.view.x)*t;
+        result.view.y=a.view.y+(b.view.y-a.view.y)*t;
+        result.view.z=a.view.z+(b.view.z-a.view.z)*t;
+        result.view.w=1;
+        for(int index=0;index<3;index++)result.normal[index]=a.normal[index]+(b.normal[index]-a.normal[index])*t;
+        for(int index=0;index<4;index++)result.color[index]=a.color[index]+(b.color[index]-a.color[index])*t;
+        for(int index=0;index<2;index++)result.uv[index]=a.uv[index]+(b.uv[index]-a.uv[index])*t;
+        return result;
     }
 
     // OpenGL ES 1 fixed-function lighting is evaluated per vertex, so it is baked on the CPU
@@ -301,25 +322,27 @@ public:
         ensureLayer();
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
+        const Mat4& projection=projectionStack.back();
+        // An orthographic projection keeps w at 1 for every vertex. Those are the 2D layers, and
+        // they have to be told apart because their depth has no meaning as a camera distance.
+        const bool orthographic=projection.m[3]==0&&projection.m[7]==0&&projection.m[11]==0&&projection.m[15]==1;
         // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
-        // nudging view-space depth toward the camera, since SceneKit exposes no polygon offset.
+        // nudging view-space depth away from the camera, since SceneKit exposes no polygon offset.
         float depthBias=0;
         if(caps[GL_POLYGON_OFFSET_FILL]||caps[GL_POLYGON_OFFSET_LINE])
             depthBias=-(polygonUnits*0.00001f+polygonFactor*0.00001f);
-        // The camera's fixed frustum, which the projected vertices are mapped into.
-        const float kNear=0.1f,kFar=100000.0f,kFovDegrees=60.0f;
-        const float tanHalfFov=std::tan(kFovDegrees*0.5f*3.14159265358979323846f/180.0f);
+        const float tanHalfFov=std::tan(cameraFovDegrees*0.5f*3.14159265358979323846f/180.0f);
         const float aspect=(float)std::max(1,width)/(float)std::max(1,height);
-        std::vector<float> positions,normals,colors,uvs;
-        positions.reserve(count*3);normals.reserve(count*3);colors.reserve(count*4);uvs.reserve(count*2);
+        // Everything is kept strictly inside the camera frustum, so SceneKit never clips it.
+        const float minimumDistance=cameraNear*1.1f,maximumDistance=cameraFar*0.95f;
+
+        sourceVertices.clear();
+        sourceVertices.reserve(count);
         for(int index=0;index<count;index++){
             CPUVertex value=vertexAt(first+index);
-            // View space first, so lighting and fog see the same positions GL would, then project
-            // on the CPU into the camera's frustum.
-            Vec4 view=modelView*Vec4{value.position[0],value.position[1],value.position[2],1};
-            Vec4 cameraSpace=projectToCamera(view,kNear,kFar,tanHalfFov,aspect);
-            positions.insert(positions.end(),{cameraSpace.x,cameraSpace.y,cameraSpace.z+depthBias});
-            normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
+            ClipVertex out;
+            // View space first, so lighting and fog see the same positions GL would.
+            out.view=modelView*Vec4{value.position[0],value.position[1],value.position[2],1};
             // glColor is the fallback when no colour array is bound, matching the software rasterizer.
             Vec4 base=color.enabled
                 ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
@@ -328,41 +351,121 @@ public:
             Vec4 vertexNormal=normal.enabled
                 ?Vec4{value.normal[0],value.normal[1],value.normal[2],0}
                 :currentNormal;
-            Vec4 lit=litColor(base,view,vertexNormal);
-            colors.insert(colors.end(),{lit.x,lit.y,lit.z,lit.w});
+            Vec4 lit=litColor(base,out.view,vertexNormal);
+            out.color[0]=lit.x;out.color[1]=lit.y;out.color[2]=lit.z;out.color[3]=lit.w;
+            out.normal[0]=value.normal[0];out.normal[1]=value.normal[1];out.normal[2]=value.normal[2];
             // Apply the texture matrix on the CPU; no shader needed for it.
             Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
-            uvs.insert(uvs.end(),{uv.x,uv.y});
+            out.uv[0]=uv.x;out.uv[1]=uv.y;
+            sourceVertices.push_back(out);
         }
+
+        std::vector<float> positions,normals,colors,uvs;
         std::vector<uint32_t> indices;
+        enum PrimitiveKind{kPolygon,kSegment,kPoint};
         SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
-        if(mode==GL_TRIANGLES||mode==GL_TRIANGLE_STRIP||mode==GL_LINES||mode==GL_LINE_STRIP||mode==GL_POINTS){
-            for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
-            if(mode==GL_TRIANGLE_STRIP)primitive=SCNGeometryPrimitiveTypeTriangleStrip;
-            else if(mode==GL_LINES||mode==GL_LINE_STRIP)primitive=SCNGeometryPrimitiveTypeLine;
-            else if(mode==GL_POINTS)primitive=SCNGeometryPrimitiveTypePoint;
-        }else if(mode==GL_QUADS){
-            for(int index=0;index+3<count;index+=4){
-                uint32_t base=(uint32_t)index;
-                indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
+
+        // GL clips against the near plane before the perspective divide, and so must this: a
+        // vertex behind the eye has no NDC position and would otherwise drag the whole triangle
+        // to the middle of the screen. The plane is clip.z + clip.w >= 0, which is linear in the
+        // view position, so it works for both perspective and orthographic projections.
+        // The small bias keeps geometry that sits exactly on the near plane - the 2D GUI is
+        // translated onto it on purpose - from being discarded by rounding.
+        auto nearDistance=[&](const ClipVertex& value)->float{
+            Vec4 clip=projection*value.view;
+            return clip.z+clip.w+0.0001f;
+        };
+        auto emit=[&](const int* order,int orderCount,PrimitiveKind kind){
+            clippedVertices.clear();
+            if(kind==kPoint){
+                if(nearDistance(sourceVertices[order[0]])>=0)clippedVertices.push_back(sourceVertices[order[0]]);
+            }else if(kind==kSegment){
+                const ClipVertex& a=sourceVertices[order[0]];
+                const ClipVertex& b=sourceVertices[order[1]];
+                float distanceA=nearDistance(a),distanceB=nearDistance(b);
+                if(distanceA>=0&&distanceB>=0){clippedVertices.push_back(a);clippedVertices.push_back(b);}
+                else if(distanceA>=0){clippedVertices.push_back(a);clippedVertices.push_back(lerpVertex(a,b,distanceA/(distanceA-distanceB)));}
+                else if(distanceB>=0){clippedVertices.push_back(lerpVertex(a,b,distanceA/(distanceA-distanceB)));clippedVertices.push_back(b);}
+            }else{
+                for(int index=0;index<orderCount;index++){
+                    const ClipVertex& current=sourceVertices[order[index]];
+                    const ClipVertex& next=sourceVertices[order[(index+1)%orderCount]];
+                    float distanceCurrent=nearDistance(current),distanceNext=nearDistance(next);
+                    if(distanceCurrent>=0)clippedVertices.push_back(current);
+                    if((distanceCurrent>=0)!=(distanceNext>=0))
+                        clippedVertices.push_back(lerpVertex(current,next,distanceCurrent/(distanceCurrent-distanceNext)));
+                }
+                if(clippedVertices.size()<3)clippedVertices.clear();
+            }
+            if(clippedVertices.empty())return;
+            if(clippedVertices.size()!=(size_t)orderCount)clippedPrimitives++;
+            uint32_t base=(uint32_t)(positions.size()/3);
+            for(const ClipVertex& value:clippedVertices){
+                Vec4 clip=projection*value.view;
+                Vec4 cameraSpace=projectToCamera(value.view,clip,orthographic,tanHalfFov,aspect,minimumDistance,maximumDistance);
+                positions.insert(positions.end(),{cameraSpace.x,cameraSpace.y,cameraSpace.z+depthBias});
+                normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
+                colors.insert(colors.end(),{value.color[0],value.color[1],value.color[2],value.color[3]});
+                uvs.insert(uvs.end(),{value.uv[0],value.uv[1]});
+            }
+            if(kind==kPolygon){
+                for(size_t index=1;index+1<clippedVertices.size();index++)
+                    indices.insert(indices.end(),{base,base+(uint32_t)index,base+(uint32_t)index+1});
+            }else if(kind==kSegment){
+                indices.insert(indices.end(),{base,base+1});
+            }else{
+                indices.push_back(base);
+            }
+        };
+
+        if(mode==GL_TRIANGLES){
+            for(int index=0;index+2<count;index+=3){int order[3]={index,index+1,index+2};emit(order,3,kPolygon);}
+        }else if(mode==GL_TRIANGLE_STRIP){
+            // Odd triangles swap their first two vertices so the winding stays consistent.
+            for(int index=0;index+2<count;index++){
+                int order[3];
+                if(index&1){order[0]=index+1;order[1]=index;order[2]=index+2;}
+                else{order[0]=index;order[1]=index+1;order[2]=index+2;}
+                emit(order,3,kPolygon);
             }
         }else if(mode==GL_TRIANGLE_FAN){
-            for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
+            for(int index=1;index+1<count;index++){int order[3]={0,index,index+1};emit(order,3,kPolygon);}
+        }else if(mode==GL_QUADS){
+            for(int index=0;index+3<count;index+=4){
+                int firstTriangle[3]={index,index+1,index+2};
+                int secondTriangle[3]={index,index+2,index+3};
+                emit(firstTriangle,3,kPolygon);
+                emit(secondTriangle,3,kPolygon);
+            }
+        }else if(mode==GL_LINES){
+            primitive=SCNGeometryPrimitiveTypeLine;
+            for(int index=0;index+1<count;index+=2){int order[2]={index,index+1};emit(order,2,kSegment);}
+        }else if(mode==GL_LINE_STRIP){
+            primitive=SCNGeometryPrimitiveTypeLine;
+            for(int index=0;index+1<count;index++){int order[2]={index,index+1};emit(order,2,kSegment);}
         }else if(mode==GL_LINE_LOOP){
             primitive=SCNGeometryPrimitiveTypeLine;
-            for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
+            for(int index=0;index<count;index++){int order[2]={index,(index+1)%count};emit(order,2,kSegment);}
+        }else if(mode==GL_POINTS){
+            primitive=SCNGeometryPrimitiveTypePoint;
+            for(int index=0;index<count;index++){int order[1]={index};emit(order,1,kPoint);}
         }else return;
         if(indices.empty())return;
+
+        NSInteger vertexCount=(NSInteger)(positions.size()/3);
+        emittedVertices+=(uint64_t)vertexCount;
+        if(orthographic)orthographicDraws++;
         NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
         NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
         NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
         NSData* uvData=[NSData dataWithBytes:uvs.data() length:uvs.size()*sizeof(float)];
-        SCNGeometrySource* positionSource=geometrySource(positionData,SCNGeometrySourceSemanticVertex,count,3);
-        SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,count,3);
-        SCNGeometrySource* colorSource=geometrySource(colorData,SCNGeometrySourceSemanticColor,count,4);
-        SCNGeometrySource* uvSource=geometrySource(uvData,SCNGeometrySourceSemanticTexcoord,count,2);
+        SCNGeometrySource* positionSource=geometrySource(positionData,SCNGeometrySourceSemanticVertex,vertexCount,3);
+        SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,vertexCount,3);
+        SCNGeometrySource* colorSource=geometrySource(colorData,SCNGeometrySourceSemanticColor,vertexCount,4);
+        SCNGeometrySource* uvSource=geometrySource(uvData,SCNGeometrySourceSemanticTexcoord,vertexCount,2);
         NSData* indexData=[NSData dataWithBytes:indices.data() length:indices.size()*sizeof(uint32_t)];
-        SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitive==SCNGeometryPrimitiveTypeLine?indices.size()/2:(primitive==SCNGeometryPrimitiveTypePoint?indices.size():(primitive==SCNGeometryPrimitiveTypeTriangleStrip?indices.size()-2:indices.size()/3)) bytesPerIndex:sizeof(uint32_t)];
+        NSInteger primitiveCount=primitive==SCNGeometryPrimitiveTypeLine?(NSInteger)(indices.size()/2):(primitive==SCNGeometryPrimitiveTypePoint?(NSInteger)indices.size():(NSInteger)(indices.size()/3));
+        SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitiveCount bytesPerIndex:sizeof(uint32_t)];
         SCNGeometry* geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
         SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
         [geometry setBoundingBoxMin:&minimum max:&maximum];
@@ -446,7 +549,7 @@ int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
-void WatchGLStage(const char* stage){if(g&&g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld",(unsigned long long)g->diagnosticFrame,stage?stage:"unknown",(unsigned long long)g->drawCalls,(long)g->layerCount);}
+void WatchGLStage(const char* stage){if(g&&g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu",(unsigned long long)g->diagnosticFrame,stage?stage:"unknown",(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices);}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
