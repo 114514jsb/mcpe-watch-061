@@ -35,23 +35,24 @@ struct AudioState {
 AudioState& audio() { static AudioState state; return state; }
 void setError(ALenum value) { auto& a=audio(); if(a.error==AL_NO_ERROR)a.error=value; }
 Source* source(ALuint id) { auto& a=audio();auto it=a.sources.find(id);return it==a.sources.end()?nullptr:&it->second; }
-AVAudioPCMBuffer* pcmBuffer(const Buffer& b) {
+AVAudioPCMBuffer* pcmBuffer(const Buffer& b,float pitch) {
     int channels=(b.format==AL_STEREO8||b.format==AL_STEREO16)?2:1;
     int width=(b.format==AL_MONO16||b.format==AL_STEREO16)?2:1;
     if(channels<1||b.sampleRate<=0||b.pcm.empty())return nil;
+    pitch=std::max(0.5f,std::min(2.0f,pitch));
     size_t inputFrames=b.pcm.size()/(channels*width);
     auto sample=[&](size_t frame,int channel)->float {
         size_t offset=(frame*channels+channel)*width;
         if(width==2){int16_t value;std::memcpy(&value,b.pcm.data()+offset,2);return value/32768.0f;}
         return ((int)b.pcm[offset]-128)/128.0f;
     };
-    AVAudioFormat* format=[AVAudioFormat standardFormatWithSampleRate:44100 channels:2];
-    AVAudioFrameCount frames=(AVAudioFrameCount)std::ceil(inputFrames*44100.0/b.sampleRate);
+    AVAudioFormat* format=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:44100 channels:2 interleaved:NO];
+    AVAudioFrameCount frames=(AVAudioFrameCount)std::ceil(inputFrames*44100.0/(b.sampleRate*pitch));
     AVAudioPCMBuffer* out=[[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frames];
     out.frameLength=frames;
     float* left=out.floatChannelData[0];float* right=out.floatChannelData[1];
     for(AVAudioFrameCount i=0;i<frames;i++){
-        double position=(double)i*b.sampleRate/44100.0;
+        double position=(double)i*b.sampleRate*pitch/44100.0;
         size_t first=std::min((size_t)position,inputFrames-1),second=std::min(first+1,inputFrames-1);
         float fraction=(float)(position-first);
         float l0=sample(first,0),l1=sample(second,0);
@@ -87,7 +88,7 @@ ALenum alGetError(void) { auto& a=audio();auto e=a.error;a.error=AL_NO_ERROR;ret
 void alDistanceModel(ALenum) {}
 void alGenSources(ALsizei count,ALuint* ids) {
     std::lock_guard<std::mutex> lock(audio().mutex);auto& a=audio();if(!a.engine)a.engine=[AVAudioEngine new];
-    AVAudioFormat* format=[AVAudioFormat standardFormatWithSampleRate:44100 channels:2];
+    AVAudioFormat* format=[[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32 sampleRate:44100 channels:2 interleaved:NO];
     for(int i=0;i<count;i++){ALuint id=a.nextSource++;ids[i]=id;Source s;s.node=[AVAudioPlayerNode new];a.sources[id]=s;[a.engine attachNode:s.node];[a.engine connect:s.node to:a.engine.mainMixerNode format:format];}
 }
 void alDeleteSources(ALsizei count,const ALuint* ids) {
@@ -112,8 +113,8 @@ void alGetSourcei(ALuint id,ALenum property,ALint* value) {
 void alSourcePlay(ALuint id) {
     std::lock_guard<std::mutex> lock(audio().mutex);auto& a=audio();auto* s=source(id);if(!s||!a.engine)return;
     auto bit=a.buffers.find(s->buffer);if(bit==a.buffers.end()){setError(AL_INVALID_OPERATION);return;}
-    AVAudioPCMBuffer* buffer=pcmBuffer(bit->second);if(!buffer)return;
-    [s->node stop];s->node.volume=s->volume;s->node.rate=s->pitch;
+    AVAudioPCMBuffer* buffer=pcmBuffer(bit->second,s->pitch);if(!buffer)return;
+    [s->node stop];s->node.volume=s->volume;
     float dx=s->position[0],dz=s->position[2];float rotated=dx*std::cos(a.listenerAngle)-dz*std::sin(a.listenerAngle);
     s->node.pan=std::max(-1.0f,std::min(1.0f,rotated/12.0f));
     float distance=std::sqrt(dx*dx+s->position[1]*s->position[1]+dz*dz);s->node.volume=s->volume*std::max(0.0f,1.0f-distance/20.0f);
