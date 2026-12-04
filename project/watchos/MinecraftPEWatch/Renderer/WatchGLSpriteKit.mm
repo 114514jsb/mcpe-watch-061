@@ -164,6 +164,20 @@ public:
         cameraNode.camera=camera;
         cameraNode.position=SCNVector3Make(0,0,0);
         [scene.rootNode addChildNode:cameraNode];
+        // One-off probe: an opaque magenta quad in view space. If this is visible the SK3DNode
+        // pipeline works and any missing geometry is a game-side transform problem.
+        static BOOL probe=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
+        if(probe&&layerCount==0){
+            SCNMaterial* probeMaterial=[SCNMaterial material];
+            probeMaterial.lightingModelName=SCNLightingModelConstant;
+            probeMaterial.diffuse.contents=[SKColor magentaColor];
+            probeMaterial.doubleSided=YES;
+            SCNNode* probeNode=[SCNNode nodeWithGeometry:[SCNPlane planeWithWidth:2 height:2]];
+            probeNode.geometry.materials=@[probeMaterial];
+            probeNode.position=SCNVector3Make(0,0,-5);
+            [scene.rootNode addChildNode:probeNode];
+            NSLog(@"MCPE_SCENE_PROBE added magenta quad at z=-5");
+        }
         SK3DNode* display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
         display.scnScene=scene;
         display.pointOfView=cameraNode;
@@ -187,15 +201,12 @@ public:
     }
 
     // Converts the current GL projection matrix into a SceneKit/Metal clip-space projection.
-    // OpenGL ES clip depth spans -w...w; Metal spans 0...w, so z is remapped by (z + w) * 0.5.
+    // The GL projection matrix is handed to SceneKit as-is. SCNCamera.projectionTransform expects a
+    // standard OpenGL-style projection and performs any renderer-specific depth conversion itself,
+    // so remapping clip z here would double-apply it and push geometry out of range.
     SCNMatrix4 sceneProjection() const {
-        Mat4 result=projectionStack.back();
-        // z' = 0.5 * z + 0.5 * w  (row 2 of the matrix, column-major storage)
-        for(int column=0;column<4;column++){
-            result.m[column*4+2]=result.m[column*4+2]*0.5f+result.m[column*4+3]*0.5f;
-        }
         SCNMatrix4 projection;
-        std::memcpy(&projection,result.m,sizeof(projection));
+        std::memcpy(&projection,projectionStack.back().m,sizeof(projection));
         return projection;
     }
 
@@ -269,7 +280,10 @@ public:
         if(colorMask[3])mask|=SCNColorMaskAlpha;
         material.colorBufferWriteMask=mask;
         // Alpha test is the only piece that still needs GPU code, via a public shader modifier.
-        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS){
+        // MCPE_ALPHA_TEST_DISABLE is an env escape hatch to confirm whether a modifier failure
+        // is what hides geometry; it is not meant for normal use.
+        static BOOL modifierDisabled=[[NSProcessInfo processInfo] environment][@"MCPE_ALPHA_TEST_DISABLE"]!=nil;
+        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS&&!modifierDisabled){
             material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:kAlphaTestModifier};
             [material setValue:@(alphaRef) forKey:@"mcpeAlphaRef"];
             [material setValue:@((int)alphaFunc) forKey:@"mcpeAlphaFunc"];

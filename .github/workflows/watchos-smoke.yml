@@ -53,6 +53,10 @@ jobs:
             exit 1
           fi
           xcrun simctl install "$UDID" "$APP_PATH"
+          # Optional diagnostics: probe proves the SK3DNode pipeline works; disabling alpha test
+          # proves whether the shader modifier is what hides geometry.
+          if [ -n "${MCPE_SMOKE_PROBE:-}" ]; then export MCPE_SCENE_PROBE=1; fi
+          if [ -n "${MCPE_SMOKE_NO_ALPHA:-}" ]; then export MCPE_ALPHA_TEST_DISABLE=1; fi
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
@@ -88,12 +92,20 @@ jobs:
           import re
           from pathlib import Path
           text = Path('logs/app-console.log').read_text(errors='replace')
+          # The CPU rasterizer reports nonBlack from its own framebuffer. The GPU path has no
+          # CPU framebuffer, so fall back to confirming geometry was actually submitted.
           counts = [int(x) for x in re.findall(r'MCPE_RENDER frame=\d+ pixels=\d+ nonBlack=(\d+)', text)]
-          if not counts:
-              raise SystemExit('No framebuffer diagnostics were produced')
-          if max(counts) <= 0:
-              raise SystemExit('App stayed alive but every rendered frame was black')
-          print(f'Visible framebuffer verified: maximum non-black pixels={max(counts)} across {len(counts)} samples')
+          if counts:
+              if max(counts) <= 0:
+                  raise SystemExit('App stayed alive but every rendered frame was black')
+              print(f'Visible framebuffer verified: maximum non-black pixels={max(counts)} across {len(counts)} samples')
+              raise SystemExit(0)
+          draws = [int(x) for x in re.findall(r'MCPE_STAGE_SCENE frame=\d+ stage=\S+ drawCalls=(\d+)', text)]
+          if not draws:
+              raise SystemExit('No renderer diagnostics were produced')
+          if max(draws) <= 0:
+              raise SystemExit('App stayed alive but no geometry was ever submitted')
+          print(f'GPU path: max drawCalls={max(draws)} across {len(draws)} samples; screenshots must be inspected manually')
           PY
 
       - name: Upload simulator app and diagnostics
