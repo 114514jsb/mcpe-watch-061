@@ -77,6 +77,7 @@ jobs:
             exit 1
           fi
           grep 'MCPE_RENDER frame=.*pixels' logs/app-console.log | tail -20 || true
+          grep 'MCPE_STAGE' logs/app-console.log || true
 
       - name: Verify rendered frames are not black
         run: |

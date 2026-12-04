@@ -62,7 +62,10 @@ struct EngineState {
     _engine.app->App::init(_engine.context);
     NSLog(@"MCPE_RENDER after App::init");
     BOOL autoWorld = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
-    if (autoWorld) _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
+    if (autoWorld) {
+        WatchGLSetStageDiagnostics(1);
+        _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
+    }
     _engine.app->setSize(width, height);
     if (autoWorld) {
         NSLog(@"MCPE_SMOKE creating local world");
@@ -100,6 +103,7 @@ struct EngineState {
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu before update screen=%d", (unsigned long long)diagnosticFrame, _engine.app->screen != nullptr);
         WatchGLBeginFrame();
         _engine.app->update();
+        WatchGLStage("final");
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started);
         if (!WatchGLEndFrame(_engine.pixels.data(), (int)_engine.pixels.size())) {
             NSLog(@"MCPE_RENDER framebuffer copy failed");

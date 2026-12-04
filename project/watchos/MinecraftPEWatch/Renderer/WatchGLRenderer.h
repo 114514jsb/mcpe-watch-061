@@ -17,6 +17,8 @@ void WatchGLDestroyContext(void);
 int WatchGLWidth(void);
 int WatchGLHeight(void);
 uint64_t WatchGLInvalidVertexReads(void);
+void WatchGLSetStageDiagnostics(int enabled);
+void WatchGLStage(const char* stage);
 
 #ifdef __cplusplus
 }

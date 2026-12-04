@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <functional>
 #include <map>
@@ -43,7 +44,7 @@ public:
  GLenum matrixMode=GL_MODELVIEW;std::vector<Mat4> modelViewStack{Mat4{}},projectionStack{Mat4{}},textureStack{Mat4{}};
  PointerState vertex,texCoord{2,GL_FLOAT,0,nullptr,0,false},color{4,GL_UNSIGNED_BYTE,0,nullptr,0,false},normal;
  std::unordered_map<GLuint,BufferState> buffers;std::unordered_map<GLuint,TextureState> textures;std::map<GLuint,DisplayList> lists;
- GLuint recordingList=0;bool replaying=false;GLenum error=GL_NO_ERROR;GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;uint64_t invalidVertexReads=0;
+ GLuint recordingList=0;bool replaying=false;GLenum error=GL_NO_ERROR;GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;uint64_t invalidVertexReads=0,diagnosticFrame=0;bool stageDiagnostics=false,stageActive=false;
  Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;GLenum fogMode=GL_EXP;LightState lights[2];
  GLenum blendSrc=GL_ONE,blendDst=GL_ZERO,depthFunc=GL_LESS,cullFace=GL_BACK,frontFace=GL_CCW,alphaFunc=GL_ALWAYS;float alphaRef=0,depthNear=0,depthFar=1,polygonFactor=0,polygonUnits=0;
  bool depthMask=true,colorMask[4]={true,true,true,true};GLint viewport[4]={0,0,0,0},scissor[4]={0,0,0,0};std::unordered_map<GLenum,bool> caps;
@@ -51,7 +52,8 @@ public:
  void resize(int w,int h){width=std::max(1,w);height=std::max(1,h);framebuffer.assign((size_t)width*height*4,0);depth.assign((size_t)width*height,1);for(size_t i=3;i<framebuffer.size();i+=4)framebuffer[i]=255;viewport[0]=viewport[1]=0;viewport[2]=width;viewport[3]=height;scissor[0]=scissor[1]=0;scissor[2]=width;scissor[3]=height;}
  Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
  std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
- void beginFrame(){invalidVertexReads=0;}
+ void beginFrame(){invalidVertexReads=0;diagnosticFrame++;stageActive=stageDiagnostics&&diagnosticFrame==45;}
+ void stage(const char* name){if(!stageActive)return;size_t black=0,nearBlack=0;uint64_t checksum=0;for(size_t i=0;i<framebuffer.size();i+=4){unsigned int r=framebuffer[i],gr=framebuffer[i+1],b=framebuffer[i+2],m=std::max(r,std::max(gr,b));if(m==0)black++;if(m<10)nearBlack++;checksum=checksum*131+r*3+gr*5+b*7;}std::fprintf(stderr,"MCPE_STAGE frame=%llu stage=%s black=%zu nearBlack=%zu checksum=%llu texture=%u depthTest=%d depthMask=%d blend=%d alphaTest=%d\n",(unsigned long long)diagnosticFrame,name,black,nearBlack,(unsigned long long)checksum,boundTexture,caps[GL_DEPTH_TEST]?1:0,depthMask?1:0,caps[GL_BLEND]?1:0,caps[GL_ALPHA_TEST]?1:0);}
  int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());for(size_t i=3;i<framebuffer.size();i+=4)p[i]=255;return 1;}
 };
 static Context* g=nullptr;
@@ -109,6 +111,8 @@ int WatchGLCreateContext(int w,int h){if(g)delete g;g=new Context();if(!g->initi
 void WatchGLResize(int w,int h){if(g)g->resize(w,h);}void WatchGLBeginFrame(void){if(g)g->beginFrame();}
 int WatchGLEndFrame(uint8_t*p,int n){return g?g->endFrame(p,n):0;}void WatchGLDestroyContext(void){delete g;g=nullptr;}int WatchGLWidth(void){return g?g->width:0;}int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
+void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
+void WatchGLStage(const char* stage){if(g)g->stage(stage?stage:"unknown");}
 void glAlphaFunc(GLenum f,GLfloat r){if(record([=]{glAlphaFunc(f,r);}))return;if(g){g->alphaFunc=f;g->alphaRef=r;}}
 void glBindBuffer(GLenum t,GLuint b){if(record([=]{glBindBuffer(t,b);}))return;if(g&&t==GL_ARRAY_BUFFER)g->boundBuffer=b;}
 void glBindTexture(GLenum t,GLuint x){if(record([=]{glBindTexture(t,x);}))return;if(g&&t==GL_TEXTURE_2D)g->boundTexture=x;}
