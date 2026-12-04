@@ -32,7 +32,7 @@ struct WatchGameView: View {
                         Spacer()
                         HStack {
                             WatchControlKey(symbol: "chevron.up", area: "up", controller: controller)
-                                .padding(.leading, 28)
+                                .padding(.leading, 34)
                             Spacer()
                         }
                         HStack(spacing: 0) {
@@ -43,7 +43,7 @@ struct WatchGameView: View {
                         }
                         HStack {
                             WatchControlKey(symbol: "chevron.down", area: "down", controller: controller)
-                                .padding(.leading, 28)
+                                .padding(.leading, 34)
                             Spacer()
                         }
                     }
@@ -86,11 +86,11 @@ private struct WatchControlKey: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: 13, weight: .bold))
-            .frame(width: 26, height: 26)
+            .font(.system(size: 17, weight: .bold))
+            .frame(width: 34, height: 34)
             .background(pressed ? Color.white.opacity(0.42) : Color.black.opacity(0.3))
             .foregroundColor(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .clipShape(RoundedRectangle(cornerRadius: 7))
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
