@@ -110,7 +110,8 @@ def main():
                 build = project.objects[build_id]
                 ref = project.objects[build.fileRef]
                 source_path = str(getattr(ref,"path",""))
-                if Path(source_path).name in obsolete_sources or Path(source_path).suffix in {".h",".hpp"}:
+                source_name = Path(source_path).name
+                if "InAppSettingsKit" in source_path or source_name.startswith("IASK") or source_name in obsolete_sources or Path(source_path).suffix in {".h",".hpp"}:
                     remove_from_phase(project,phase,build_id)
         elif phase.isa == "PBXResourcesBuildPhase":
             for build_id in list(phase.files):

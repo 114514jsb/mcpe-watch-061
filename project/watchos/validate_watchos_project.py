@@ -50,6 +50,8 @@ required_sources={"WatchGLSoftware.cpp","WatchEngineBridge.mm","AppPlatform_watc
 for name in sorted(required_sources):require(source_names.count(name)==1,f"Expected one compiled {name}, got {source_names.count(name)}")
 for name in ("main.mm","minecraftpeAppDelegate.mm","EAGLView.m","AppPlatform_iOS.mm","WatchGameScene.swift","WatchGLRenderer.mm","WatchGLShaders.metal"):
     require(name not in source_names,f"Obsolete source is still compiled: {name}")
+for name in source_names:
+    require(not name.startswith("IASK"),f"Legacy iOS settings source is still compiled: {name}")
 for name in ("Metal.framework","SpriteKit.framework","OpenGLES.framework","OpenAL.framework","UIKit.framework","AudioToolbox.framework"):
     require(name not in frameworks,f"Unsupported framework is linked: {name}")
 for name in ("WatchKit.framework","AVFoundation.framework","Foundation.framework","CoreGraphics.framework","ImageIO.framework"):
