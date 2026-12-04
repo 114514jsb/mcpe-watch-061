@@ -77,7 +77,9 @@ ALCcontext* alcCreateContext(ALCdevice*, const ALCint*) {
 ALCboolean alcMakeContextCurrent(ALCcontext* context) {
     std::lock_guard<std::mutex> lock(audio().mutex);auto& a=audio();
     if(!context){if(a.engine.running)[a.engine pause];return ALC_TRUE;}
-    if(a.engine)[a.engine prepare];return ALC_TRUE;
+    // AVAudioEngine cannot be prepared before any player node is attached.
+    // startEngine() starts it lazily from alSourcePlay after the node graph exists.
+    return ALC_TRUE;
 }
 void alcDestroyContext(ALCcontext* context) {
     std::lock_guard<std::mutex> lock(audio().mutex);auto& a=audio();
