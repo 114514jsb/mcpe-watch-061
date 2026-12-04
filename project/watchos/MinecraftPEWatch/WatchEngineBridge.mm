@@ -11,6 +11,8 @@
 #include "platform/input/Controller.h"
 #include "platform/input/Keyboard.h"
 #include "client/player/LocalPlayer.h"
+#include "client/gui/screens/ProgressScreen.h"
+#include "world/level/LevelSettings.h"
 
 NSNotificationName const MCPEWatchDialogNotification = @"MCPEWatchDialogNotification";
 NSNotificationName const MCPEWatchStateNotification = @"MCPEWatchStateNotification";
@@ -59,7 +61,15 @@ struct EngineState {
     NSLog(@"MCPE_RENDER before App::init");
     _engine.app->App::init(_engine.context);
     NSLog(@"MCPE_RENDER after App::init");
+    BOOL autoWorld = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
+    if (autoWorld) _engine.app->options.firstLaunch = false;
     _engine.app->setSize(width, height);
+    if (autoWorld) {
+        NSLog(@"MCPE_SMOKE creating local world");
+        _engine.app->selectLevel("watch-smoke", "Watch Smoke", LevelSettings::None());
+        _engine.app->hostMultiplayer();
+        _engine.app->setScreen(new ProgressScreen());
+    }
     _userInputStatus = -1;
     _userInput = @[];
     _running = YES;

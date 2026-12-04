@@ -54,12 +54,12 @@ jobs:
           fi
           ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" build/MCPEWatch-simulator-app.zip
           xcrun simctl install "$UDID" "$APP_PATH"
-          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp > logs/app-console.log 2>&1 &
+          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
-          sleep 15
-          xcrun simctl io "$UDID" screenshot logs/watch-screen-15s.png || true
           sleep 30
-          xcrun simctl io "$UDID" screenshot logs/watch-screen-45s.png || true
+          xcrun simctl io "$UDID" screenshot logs/watch-world-30s.png || true
+          sleep 60
+          xcrun simctl io "$UDID" screenshot logs/watch-world-90s.png || true
           APP_RUNNING=0
           if kill -0 "$APP_PID" 2>/dev/null; then
             APP_RUNNING=1
@@ -72,7 +72,7 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 10m --style compact > logs/simulator-system.log 2>&1 || true
           mkdir -p logs/crash-reports
           find "$HOME/Library/Logs/DiagnosticReports" -maxdepth 1 -type f -name '*MCPEWatch*' -exec cp {} logs/crash-reports/ \; 2>/dev/null || true
-          echo "App running after 45 seconds: $APP_RUNNING; console exit: $APP_STATUS"
+          echo "App running after 90 seconds: $APP_RUNNING; console exit: $APP_STATUS"
           if [ "$APP_RUNNING" -ne 1 ]; then
             echo 'Watch app exited during the smoke test; inspect uploaded logs.' >&2
             exit 1
