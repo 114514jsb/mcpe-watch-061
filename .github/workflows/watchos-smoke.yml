@@ -53,10 +53,11 @@ jobs:
             exit 1
           fi
           xcrun simctl install "$UDID" "$APP_PATH"
-          # Optional diagnostics: probe proves the SK3DNode pipeline works; disabling alpha test
-          # proves whether the shader modifier is what hides geometry.
-          if [ -n "${MCPE_SMOKE_PROBE:-}" ]; then export MCPE_SCENE_PROBE=1; fi
-          if [ -n "${MCPE_SMOKE_NO_ALPHA:-}" ]; then export MCPE_ALPHA_TEST_DISABLE=1; fi
+          # Diagnostics for the invisible-geometry issue: the probe proves whether the SK3DNode
+          # pipeline renders at all, and disabling alpha test proves whether the shader modifier
+          # is what hides geometry. Both are independent signals in one run.
+          export MCPE_SCENE_PROBE=1
+          export MCPE_ALPHA_TEST_DISABLE=1
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
