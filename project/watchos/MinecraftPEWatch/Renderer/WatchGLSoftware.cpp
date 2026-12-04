@@ -68,7 +68,7 @@ static Varyings vertexAt(GLint i){
  if(g->texCoord.enabled){p=bytesFor(g->texCoord,i,g->texCoord.size*componentSize(g->texCoord.type));for(int k=0;k<std::min(2,g->texCoord.size);k++)uv[k]=component(p?p+k*componentSize(g->texCoord.type):nullptr,g->texCoord.type,false);}
  if(g->color.enabled){p=bytesFor(g->color,i,g->color.size*componentSize(g->color.type));float values[4]={1,1,1,1};for(int k=0;k<std::min(4,g->color.size);k++)values[k]=component(p?p+k*componentSize(g->color.type):nullptr,g->color.type,true);color={values[0],values[1],values[2],values[3]};}
  if(g->normal.enabled){p=bytesFor(g->normal,i,3*componentSize(g->normal.type));float values[3]={0,0,1};for(int k=0;k<3;k++)values[k]=component(p?p+k*componentSize(g->normal.type):nullptr,g->normal.type,false);normal={values[0],values[1],values[2],0};}
- Vec4 view=g->modelViewStack.back()*pos,clip=g->projectionStack.back()*view;Vec4 base=color*g->currentColor;
+ Vec4 view=g->modelViewStack.back()*pos,clip=g->projectionStack.back()*view;Vec4 base=g->color.enabled?color:g->currentColor;
  if(g->caps[GL_LIGHTING]){Vec4 n=normalized3(g->modelViewStack.back()*normal),light=g->globalAmbient;for(int k=0;k<2;k++)if(g->caps[GL_LIGHT0+k]){Vec4 d=g->lights[k].position;if(d.w!=0)d={d.x-view.x,d.y-view.y,d.z-view.z,0};d=normalized3(d);float dot=std::max(0.f,n.x*d.x+n.y*d.y+n.z*d.z);light=light+g->lights[k].ambient+g->lights[k].diffuse*dot;}base=base*light;base.x=clampf(base.x,0,1);base.y=clampf(base.y,0,1);base.z=clampf(base.z,0,1);base.w=clampf(base.w,0,1);}
  return{clip,base,uv[0],uv[1],-view.z};
 }

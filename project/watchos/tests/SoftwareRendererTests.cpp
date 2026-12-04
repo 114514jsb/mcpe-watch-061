@@ -37,6 +37,13 @@ int main(){
     expect(18,45,0,0,255);
     glBindBuffer(GL_ARRAY_BUFFER,0);
 
+    // An enabled color array replaces the current color; it is not modulated by it.
+    static const uint8_t whiteColors[]={255,255,255,255,255,255,255,255,255,255,255,255};
+    glVertexPointer(3,GL_FLOAT,0,triangle);glColorPointer(4,GL_UNSIGNED_BYTE,0,whiteColors);glEnableClientState(GL_COLOR_ARRAY);
+    glColor4f(0.1f,0.05f,0.01f,0.2f);glDrawArrays(GL_TRIANGLES,0,3);
+    expect(10,53,255,255,255);
+    glDisableClientState(GL_COLOR_ARRAY);
+
     GLuint texture=0;glGenTextures(1,&texture);glBindTexture(GL_TEXTURE_2D,texture);
     const uint8_t white[]={255,255,255,255};glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,1,1,0,GL_RGBA,GL_UNSIGNED_BYTE,white);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
