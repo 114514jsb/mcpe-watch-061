@@ -30,13 +30,25 @@ public:
 	void addDynamicTexture(DynamicTexture* dynamicTexture);
 
 	__inline void bind(TextureId id) {
-		if (id != Textures::InvalidId && lastBoundTexture != id) {
+		if (id == Textures::InvalidId) {
+			LOGI("invalidId!\n");
+			return;
+		}
+#ifdef PLATFORM_WATCHOS
+		// Display lists replay glBindTexture directly, so lastBoundTexture can
+		// describe a different texture than the software renderer actually has
+		// bound. Always bind on watchOS; otherwise dynamic terrain updates can
+		// overwrite whichever character/GUI texture a display list selected.
+		glBindTexture2(GL_TEXTURE_2D, id);
+		lastBoundTexture = id;
+		++textureChanges;
+#else
+		if (lastBoundTexture != id) {
 			glBindTexture2(GL_TEXTURE_2D, id);
 			lastBoundTexture = id;
 			++textureChanges;
-		} else if (id == Textures::InvalidId){
-            LOGI("invalidId!\n");
-        }
+		}
+#endif
 	}
 	TextureId loadTexture(const std::string& resourceName, bool inTextureFolder = true);
 	TextureId loadAndBindTexture(const std::string& resourceName);
