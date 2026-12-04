@@ -48,7 +48,7 @@ struct WatchGameView: View {
                         }
                     }
                     .padding(.leading, 4)
-                    .padding(.bottom, 2)
+                    .padding(.bottom, 32)
                 }
             }
             .focusable()
