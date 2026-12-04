@@ -62,17 +62,21 @@ TextureData AppPlatform_watchOS::loadTexture(const std::string& filename, bool) 
     out.h = (int)CGImageGetHeight(image);
     out.numBytes = out.w * out.h * 4;
     out.transparent = true;
-    out.data = new unsigned char[out.numBytes];
+    // Core Graphics can leave fully transparent pixels untouched for some
+    // indexed/color-map PNGs. Uninitialized RGBA then becomes random colored
+    // or opaque texels after alpha testing. Start from transparent black so
+    // untouched texels are deterministic and genuinely transparent.
+    out.data = new unsigned char[out.numBytes]();
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(out.data, out.w, out.h, 8, out.w * 4, colorSpace,
         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGContextDrawImage(context, CGRectMake(0, 0, out.w, out.h), image);
-    unsigned long long checksum = 0;
-    for (int i = 0; i < out.numBytes; ++i) checksum = checksum * 131 + out.data[i];
-    fprintf(stderr, "MCPE_TEXTURE_DECODE name=%s size=%dx%d checksum=%llu\n", filename.c_str(), out.w, out.h, checksum);
     CGContextRelease(context);
     CGColorSpaceRelease(colorSpace);
     CGImageRelease(image);
+    unsigned long long checksum = 0;
+    for (int i = 0; i < out.numBytes; ++i) checksum = checksum * 131 + out.data[i];
+    fprintf(stderr, "MCPE_TEXTURE_DECODE name=%s size=%dx%d checksum=%llu\n", filename.c_str(), out.w, out.h, checksum);
     return out;
 }
 
