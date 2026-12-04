@@ -20,7 +20,7 @@ SOURCE_PROJECT = ROOT / "project/iosproj/minecraftpe.xcodeproj/project.pbxproj"
 OUTPUT_PROJECT = HERE / "MCPEWatch.xcodeproj"
 TARGET = "MCPEWatch"
 COMPANION = "MCPECompanion"
-COMPANION_BUNDLE_ID = "com.mcpe.watch061.companion"
+COMPANION_BUNDLE_ID = "com.mcpe.watch061"
 
 def remove_from_phase(project, phase, build_file_id):
     phase.files = [x for x in phase.files if x != build_file_id]
@@ -213,7 +213,7 @@ def main():
             "WATCHOS_DEPLOYMENT_TARGET":"10.0",
             "TARGETED_DEVICE_FAMILY":"4",
             "PRODUCT_NAME":"MCPEWatch",
-            "PRODUCT_BUNDLE_IDENTIFIER":"com.mcpe.watch061",
+            "PRODUCT_BUNDLE_IDENTIFIER":"com.mcpe.watch061.watchkitapp",
             "CODE_SIGN_STYLE":"Automatic",
             "CLANG_ENABLE_OBJC_ARC":"YES",
             "CLANG_ENABLE_MODULES":"YES",

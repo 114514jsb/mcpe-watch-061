@@ -13,7 +13,7 @@
     "CompanionApp.swift"
   ],
   "embedded_watch_app": true,
-  "companion_bundle_id": "com.mcpe.watch061.companion",
+  "companion_bundle_id": "com.mcpe.watch061",
   "gl_prototypes": 72,
   "gl_implementations": 72,
   "missing_gl": [],
