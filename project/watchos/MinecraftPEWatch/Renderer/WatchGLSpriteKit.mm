@@ -439,6 +439,7 @@ void WatchGLResize(int w,int h){if(g)g->resize(w,h);}
 void WatchGLBeginFrame(void){if(g)g->beginFrame();}
 int WatchGLEndFrame(uint8_t* pixels,int byteCount){if(!g||!pixels||byteCount<g->width*g->height*4)return 0;std::memset(pixels,0,g->width*g->height*4);for(int index=3;index<g->width*g->height*4;index+=4)pixels[index]=255;return 1;}
 void* WatchGLGetScene(void){return g?(__bridge void*)g->outerScene:nullptr;}
+void* WatchGLGetCamera(void){return g?(__bridge void*)g->cameraNode:nullptr;}
 void WatchGLDestroyContext(void){if(g){delete g;g=nullptr;}}
 int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}

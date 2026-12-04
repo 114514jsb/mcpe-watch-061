@@ -14,6 +14,9 @@ void WatchGLBeginFrame(void);
 // object. It is handed to a WKInterfaceSCNScene, which is the SceneKit host Apple supports on
 // watchOS; SK3DNode inside a SwiftUI SpriteView never presented geometry on watchOS.
 void* WatchGLGetScene(void);
+// Returns the camera node the host must use as its pointOfView, bridged as an unretained
+// Objective-C object. Without a pointOfView SceneKit draws the background but no geometry.
+void* WatchGLGetCamera(void);
 // Returns 1 on success. pixels must contain at least width * height * 4 bytes.
 int WatchGLEndFrame(uint8_t* pixels, int byteCount);
 void WatchGLDestroyContext(void);

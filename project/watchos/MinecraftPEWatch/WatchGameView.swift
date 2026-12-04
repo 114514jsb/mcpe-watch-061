@@ -16,7 +16,7 @@ struct WatchGameView: View {
                     // WKInterfaceSCNScene is the SceneKit host Apple supports on watchOS. A
                     // SwiftUI SpriteView wrapping SK3DNode never presented geometry, which
                     // appeared as a black screen on device.
-                    WatchSceneView(scene: scene)
+                    WatchSceneView(scene: scene, camera: controller.camera)
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .contentShape(Rectangle())
                         .simultaneousGesture(

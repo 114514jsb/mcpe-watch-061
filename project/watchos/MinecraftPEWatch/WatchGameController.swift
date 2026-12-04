@@ -13,6 +13,7 @@ struct WatchDialog: Identifiable {
 /// in the simulator.
 struct WatchSceneView: WKInterfaceObjectRepresentable {
     let scene: SCNScene?
+    let camera: SCNNode?
 
     func makeWKInterfaceObject(context: Context) -> WKInterfaceSCNScene {
         let object = WKInterfaceSCNScene()
@@ -20,11 +21,14 @@ struct WatchSceneView: WKInterfaceObjectRepresentable {
         object.antialiasingMode = .none
         object.autoenablesDefaultLighting = false
         object.scene = scene
+        // Without a pointOfView SceneKit renders the background but no geometry.
+        object.pointOfView = camera
         return object
     }
 
     func updateWKInterfaceObject(_ object: WKInterfaceSCNScene, context: Context) {
         if object.scene !== scene { object.scene = scene }
+        if object.pointOfView !== camera { object.pointOfView = camera }
     }
 }
 
@@ -32,6 +36,9 @@ struct WatchSceneView: WKInterfaceObjectRepresentable {
 final class WatchGameController: ObservableObject {
     let bridge = WatchEngineBridge()
     @Published var scene: SCNScene?
+    /// The camera the host needs as its pointOfView. Created with the context, so it is read
+    /// after start() rather than at init.
+    private(set) var camera: SCNNode?
     @Published var activeDialog: WatchDialog?
     @Published var errorText: String?
     @Published var inGame = false
@@ -57,6 +64,7 @@ final class WatchGameController: ObservableObject {
         let height = max(190, Int(bounds.height.rounded()))
         do {
             try bridge.start(withWidth: Int32(width), height: Int32(height))
+            camera = bridge.cameraNode()
             let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
                 Task { @MainActor in self?.renderFrame() }
             }

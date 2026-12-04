@@ -112,6 +112,10 @@ struct EngineState {
     }
 }
 
+- (SCNNode*)cameraNode {
+    return (__bridge SCNNode*)WatchGLGetCamera();
+}
+
 - (void)sendTouchPhase:(int)phase x:(float)x y:(float)y pointer:(int)pointer {
     if (!_running || pointer < 0 || pointer >= Multitouch::MAX_POINTERS) return;
     short sx = (short)std::max(0.0f, std::min((float)_renderWidth, x));
