@@ -56,7 +56,10 @@ jobs:
           xcrun simctl install "$UDID" "$APP_PATH"
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp > logs/app-console.log 2>&1 &
           APP_PID=$!
-          sleep 45
+          sleep 15
+          xcrun simctl io "$UDID" screenshot logs/watch-screen-15s.png || true
+          sleep 30
+          xcrun simctl io "$UDID" screenshot logs/watch-screen-45s.png || true
           APP_RUNNING=0
           if kill -0 "$APP_PID" 2>/dev/null; then
             APP_RUNNING=1
@@ -87,4 +90,5 @@ jobs:
             build/runtimes.json
             build/devicetypes.json
             logs/*.log
+            logs/*.png
             logs/crash-reports/*
