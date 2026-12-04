@@ -1,14 +1,13 @@
 #include <metal_stdlib>
+using namespace metal;
 #include <SceneKit/scn_metal>
 #include "WatchMetalTypes.h"
-
-using namespace metal;
 
 struct WatchVertexIn {
     float3 position [[attribute(SCNVertexSemanticPosition)]];
     float3 normal [[attribute(SCNVertexSemanticNormal)]];
     float4 color [[attribute(SCNVertexSemanticColor)]];
-    float2 texCoord [[attribute(SCNVertexSemanticTexcoord)]];
+    float2 texCoord [[attribute(SCNVertexSemanticTexcoord0)]];
 };
 
 struct WatchVertexOut {
