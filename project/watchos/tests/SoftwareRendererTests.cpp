@@ -59,6 +59,10 @@ int main(){
     glVertexPointer(3,GL_FLOAT,0,guiQuad);glColor4f(1,0,0,1);glDrawArrays(GL_TRIANGLES,0,6);
     expect(32,32,255,0,0);
 
+    std::vector<uint8_t> output(64 * 64 * 4);
+    CHECK(WatchGLEndFrame(output.data(), (int)output.size()) == 1);
+    for(size_t i = 3; i < output.size(); i += 4) CHECK(output[i] == 255);
+
     std::puts("software renderer tests: PASS");
     WatchGLDestroyContext();
     return 0;

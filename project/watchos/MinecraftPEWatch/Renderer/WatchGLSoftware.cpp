@@ -52,7 +52,7 @@ public:
  Mat4& matrix(){return matrixMode==GL_PROJECTION?projectionStack.back():(matrixMode==GL_TEXTURE?textureStack.back():modelViewStack.back());}
  std::vector<Mat4>& stack(){return matrixMode==GL_PROJECTION?projectionStack:(matrixMode==GL_TEXTURE?textureStack:modelViewStack);}
  void beginFrame(){invalidVertexReads=0;}
- int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());return 1;}
+ int endFrame(uint8_t* p,int n){if(!p||n<(int)framebuffer.size())return 0;std::memcpy(p,framebuffer.data(),framebuffer.size());for(size_t i=3;i<framebuffer.size();i+=4)p[i]=255;return 1;}
 };
 static Context* g=nullptr;
 static bool record(const std::function<void()>&fn){if(!g||!g->recordingList||g->replaying)return false;g->lists[g->recordingList].commands.push_back(fn);return true;}
@@ -83,7 +83,7 @@ static void fragment(int x,int y,float z,const Projected&a,const Projected&b,con
  col=col*sampleTexture(u,v);if(g->caps[GL_ALPHA_TEST]&&!alphaPasses(col.w))return;
  if(g->caps[GL_FOG]){float f=1;if(g->fogMode==GL_LINEAR)f=clampf((g->fogEnd-viewDepth)/std::max(.00001f,g->fogEnd-g->fogStart),0,1);else{float d=std::max(0.f,viewDepth)*g->fogDensity;f=g->fogMode==GL_EXP?std::exp(-d):std::exp(-d*d);}col=mix(g->fogColor,col,f);}
  uint8_t*p=&g->framebuffer[idx*4];Vec4 dst{p[0]/255.f,p[1]/255.f,p[2]/255.f,p[3]/255.f};if(g->caps[GL_BLEND]){Vec4 a=col*blendFactor(g->blendSrc,col,dst)+dst*blendFactor(g->blendDst,col,dst);col=a;}
- float values[4]={col.x,col.y,col.z,col.w};for(int k=0;k<4;k++)if(g->colorMask[k])p[k]=(uint8_t)std::lround(clampf(values[k],0,1)*255);if(g->depthMask)g->depth[idx]=z;
+ float values[4]={col.x,col.y,col.z,col.w};for(int k=0;k<4;k++)if(g->colorMask[k])p[k]=(uint8_t)std::lround(clampf(values[k],0,1)*255);if(g->caps[GL_DEPTH_TEST]&&g->depthMask)g->depth[idx]=z;
 }
 static Projected project(const Varyings&v){float iw=1/v.clip.w,nx=v.clip.x*iw,ny=v.clip.y*iw,nz=v.clip.z*iw;return{g->viewport[0]+(nx*.5f+.5f)*g->viewport[2],g->height-(g->viewport[1]+(ny*.5f+.5f)*g->viewport[3]),(nz*.5f+.5f)*(g->depthFar-g->depthNear)+g->depthNear,iw,v.u,v.v,v.viewDepth,v.color};}
 static float edge(const Projected&a,const Projected&b,float x,float y){return(x-a.x)*(b.y-a.y)-(y-a.y)*(b.x-a.x);}
