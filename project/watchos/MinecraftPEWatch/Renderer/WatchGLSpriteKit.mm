@@ -69,15 +69,18 @@ struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1
 // Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
 // Only alpha test lives here; lighting, fog and projection are baked on the CPU.
 // mcpeAlphaFunc is a GLenum constant, mcpeAlphaRef the glAlphaFunc reference value.
+//
+// The alpha compared is the texture's own alpha, read from _surface.diffuse. Using
+// _output.color.a instead compared the post-blend alpha, which made every fragment fail the
+// test and hid all geometry.
 static NSString* const kAlphaTestModifier=
     @"#pragma arguments\n"
     @"float mcpeAlphaRef;\n"
     @"int mcpeAlphaFunc;\n"
     @"int mcpeAlphaTest;\n"
-    @"#pragma transparent\n"
     @"#pragma body\n"
     @"if (mcpeAlphaTest != 0) {\n"
-    @"    float a = _output.color.a;\n"
+    @"    float a = _surface.diffuse.a;\n"
     @"    bool keep = true;\n"
     @"    if (mcpeAlphaFunc == 0x0200) keep = false;\n"
     @"    else if (mcpeAlphaFunc == 0x0201) keep = a < mcpeAlphaRef;\n"
@@ -116,8 +119,6 @@ public:
 
     SCNScene* outerScene=nil;
     SCNNode* cameraNode=nil;
-    SCNNode* probeCameraNode=nil;
-    bool probeAdded=false;
     SKTexture* whiteTexture=nil;
     NSInteger layerCount=0;
     NSInteger drawSequence=0;
@@ -127,7 +128,6 @@ public:
         std::vector<uint8_t> white={255,255,255,255};
         whiteTexture=makeTexture(1,1,white);
         beginFrame();
-        prepareProbe();
         NSLog(@"MCPE_SCENE_GPU initialized SpriteKit + SceneKit size=%dx%d",width,height);
         return whiteTexture!=nil;
     }
@@ -168,29 +168,13 @@ public:
         }
         outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         releaseLayers();
-        addProbe();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
-    }
-
-    // Creates the probe camera up front, because the host reads its pointOfView once right after
-    // the context is created, before the first frame is drawn.
-    void prepareProbe(){
-        static BOOL enabled=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
-        if(!enabled||probeCameraNode)return;
-        SCNCamera* probeCamera=[SCNCamera camera];
-        probeCamera.fieldOfView=60;
-        probeCamera.zNear=0.1;
-        probeCamera.zFar=100;
-        probeCameraNode=[SCNNode node];
-        probeCameraNode.camera=probeCamera;
-        probeCameraNode.position=SCNVector3Make(0,0,0);
-        NSLog(@"MCPE_SCENE_PROBE prepared native perspective camera");
     }
 
     // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
     void releaseLayers(){
         for(SCNNode* child in outerScene.rootNode.childNodes){
-            if(child!=cameraNode&&child!=probeCameraNode)[child removeFromParentNode];
+            if(child!=cameraNode)[child removeFromParentNode];
         }
         layerCount=0;drawSequence=0;
     }
@@ -318,28 +302,6 @@ public:
         if(color.enabled){float values[4]={1,1,1,1};read(color,index,std::min(4,color.size),values,true);std::memcpy(result.color,values,sizeof(values));}
         return result;
     }
-    // One-off diagnostic, enabled with MCPE_SCENE_PROBE. It bypasses everything this renderer
-    // computes: a SceneKit-native perspective camera and an unlit opaque quad at a fixed view-space
-    // position. If the quad appears, the host renders geometry and the fault is in this renderer's
-    // GL projection or materials; if it does not, the host itself never draws geometry on watchOS.
-    void addProbe(){
-        static BOOL enabled=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
-        if(!enabled||!outerScene)return;
-        if(!probeCameraNode)prepareProbe();
-        if(probeCameraNode.parentNode!=outerScene.rootNode)[outerScene.rootNode addChildNode:probeCameraNode];
-        SCNMaterial* material=[SCNMaterial material];
-        material.lightingModelName=SCNLightingModelConstant;
-        material.diffuse.contents=[SKColor magentaColor];
-        material.doubleSided=YES;
-        material.writesToDepthBuffer=NO;
-        SCNNode* quad=[SCNNode nodeWithGeometry:[SCNPlane planeWithWidth:2 height:2]];
-        quad.geometry.materials=@[material];
-        quad.position=SCNVector3Make(0,0,-5);
-        quad.renderingOrder=INT_MAX;
-        [outerScene.rootNode addChildNode:quad];
-        if(!probeAdded){probeAdded=true;NSLog(@"MCPE_SCENE_PROBE added magenta quad at z=-5");}
-    }
-
     void draw(GLenum mode,GLint first,GLsizei count){
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
         ensureLayer();
@@ -480,7 +442,7 @@ void WatchGLResize(int w,int h){if(g)g->resize(w,h);}
 void WatchGLBeginFrame(void){if(g)g->beginFrame();}
 int WatchGLEndFrame(uint8_t* pixels,int byteCount){if(!g||!pixels||byteCount<g->width*g->height*4)return 0;std::memset(pixels,0,g->width*g->height*4);for(int index=3;index<g->width*g->height*4;index+=4)pixels[index]=255;return 1;}
 void* WatchGLGetScene(void){return g?(__bridge void*)g->outerScene:nullptr;}
-void* WatchGLGetCamera(void){if(!g)return nullptr;return(__bridge void*)(g->probeCameraNode?:g->cameraNode);}
+void* WatchGLGetCamera(void){return g?(__bridge void*)g->cameraNode:nullptr;}
 void WatchGLDestroyContext(void){if(g){delete g;g=nullptr;}}
 int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
