@@ -54,6 +54,13 @@ jobs:
           fi
           xcrun simctl install "$UDID" "$APP_PATH"
           # simctl only forwards env vars to the app with the SIMCTL_CHILD_ prefix.
+          # Diagnostics: the probe draws an unlit quad through a SceneKit-native camera, bypassing
+          # this renderer's projection and materials, so its visibility isolates whether the host
+          # renders geometry at all. Disabling alpha test checks whether the shader modifier is
+          # what hides the game's own geometry. simctl only forwards env vars to the app with the
+          # SIMCTL_CHILD_ prefix.
+          export SIMCTL_CHILD_MCPE_SCENE_PROBE=1
+          export SIMCTL_CHILD_MCPE_ALPHA_TEST_DISABLE=1
           xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
