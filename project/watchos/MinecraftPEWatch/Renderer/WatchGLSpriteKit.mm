@@ -201,7 +201,8 @@ public:
 
     // OpenGL ES 1 fixed-function lighting is evaluated per vertex, so it is baked on the CPU
     // exactly like the software rasterizer did, instead of needing a custom vertex shader.
-    Vec4 litColor(const Vec4& base,const Vec4& viewPosition,const Vec4& normal) const {
+    // Not const: caps[] uses operator[], which would insert into the map.
+    Vec4 litColor(const Vec4& base,const Vec4& viewPosition,const Vec4& normal){
         if(!caps[GL_LIGHTING])return base;
         Vec4 n=normalized3(modelViewStack.back()*normal);
         Vec4 light=globalAmbient;
@@ -221,7 +222,8 @@ public:
 
     // Fog is applied after the texture multiply, so it cannot be folded into the vertex colour.
     // SceneKit's built-in fog is used instead and driven from the GL fog state.
-    void applyFog(SCNScene* scene) const {
+    // Not const: caps[] uses operator[], which would insert into the map.
+    void applyFog(SCNScene* scene){
         if(!caps[GL_FOG]){scene.fogColor=[SKColor clearColor];scene.fogStartDistance=0;scene.fogEndDistance=0;scene.fogDensityExponent=0;return;}
         scene.fogColor=[SKColor colorWithRed:fogColor.x green:fogColor.y blue:fogColor.z alpha:fogColor.w];
         if(fogMode==GL_LINEAR){
@@ -249,8 +251,8 @@ public:
             BOOL linear=texture->magFilter==GL_LINEAR;
             material.diffuse.magnificationFilter=linear?SCNFilterModeLinear:SCNFilterModeNearest;
             material.diffuse.minificationFilter=texture->minFilter==GL_LINEAR?SCNFilterModeLinear:SCNFilterModeNearest;
-            material.diffuse.wrapS=texture->wrapS==GL_CLAMP_TO_EDGE?SCNWrapModeClampToEdge:SCNWrapModeRepeat;
-            material.diffuse.wrapT=texture->wrapT==GL_CLAMP_TO_EDGE?SCNWrapModeClampToEdge:SCNWrapModeRepeat;
+            material.diffuse.wrapS=texture->wrapS==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
+            material.diffuse.wrapT=texture->wrapT==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
         material.readsFromDepthBuffer=caps[GL_DEPTH_TEST]&&depthFunc!=GL_ALWAYS;
         material.writesToDepthBuffer=depthMask;
