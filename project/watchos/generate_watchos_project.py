@@ -99,8 +99,8 @@ def main():
     product.path = "MCPEWatch.app"
     project_root = project.objects[project.rootObject]
     project_root.targets = [target.get_id()]
-    if hasattr(project_root,"attributes") and hasattr(project_root.attributes,"TargetAttributes"):
-        project_root.attributes["TargetAttributes"] = {target.get_id(): project_root.attributes.TargetAttributes.get(target.get_id(),{})}
+    if hasattr(project_root,"attributes") and "TargetAttributes" in project_root.attributes:
+        del project_root.attributes["TargetAttributes"]
 
     obsolete_sources = {"main.mm","minecraftpeAppDelegate.mm","minecraftpeViewController.mm","EAGLView.m","MouseHandler.mm","ShowKeyboardView.mm","AppPlatform_iOS.mm","FileUtil.cpp","CreateNewWorldViewController.mm","RenameMPWorldViewController.mm","BaseDialogController.mm","PVRTexture.m"}
     for phase_id in list(target.buildPhases):
