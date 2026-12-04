@@ -62,7 +62,7 @@ struct EngineState {
     _engine.app->App::init(_engine.context);
     NSLog(@"MCPE_RENDER after App::init");
     BOOL autoWorld = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
-    if (autoWorld) _engine.app->options.firstLaunch = false;
+    if (autoWorld) _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
     _engine.app->setSize(width, height);
     if (autoWorld) {
         NSLog(@"MCPE_SMOKE creating local world");
