@@ -17,7 +17,7 @@ final class WatchGameController: ObservableObject {
     private var dragging = false
 
     init() {
-        dialogObserver = NotificationCenter.default.addObserver(forName: MCPEWatchDialogNotification, object: nil, queue: .main) { [weak self] note in
+        dialogObserver = NotificationCenter.default.addObserver(forName: .MCPEWatchDialog, object: nil, queue: .main) { [weak self] note in
             guard let self, let id = note.userInfo?["dialogId"] as? Int else { return }
             Task { @MainActor in self.activeDialog = WatchDialog(id: id) }
         }
