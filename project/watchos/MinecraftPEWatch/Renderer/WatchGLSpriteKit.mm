@@ -66,18 +66,6 @@ struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specu
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
 
-// Fragment-stage shader modifier. SceneKit translates this GLSL snippet to Metal on watchOS.
-// Only alpha test lives here; lighting, fog and projection are baked on the CPU.
-//
-// Custom uniforms follow Apple's documented form (`uniform float name = default;`), not the
-// `#pragma arguments` block: with that block every material using the modifier failed to build
-// and no geometry was drawn at all. The game only ever calls glAlphaFunc(GL_GREATER, 0.1), so
-// that comparison is what the modifier implements.
-static NSString* const kAlphaTestModifier=
-    @"uniform float mcpeAlphaRef = 0.1;\n"
-    @"#pragma body\n"
-    @"if (_surface.diffuse.a <= mcpeAlphaRef) discard_fragment();\n";
-
 class Context{
 public:
     int width=0,height=0;
@@ -259,12 +247,22 @@ public:
         if(colorMask[2])mask|=SCNColorMaskBlue;
         if(colorMask[3])mask|=SCNColorMaskAlpha;
         material.colorBufferWriteMask=mask;
-        // Alpha test is the only piece that still needs GPU code, via a public shader modifier.
-        // MCPE_ALPHA_TEST_DISABLE is an env escape hatch to confirm whether a modifier failure
-        // is what hides geometry; it is not meant for normal use.
-        static BOOL modifierDisabled=[[NSProcessInfo processInfo] environment][@"MCPE_ALPHA_TEST_DISABLE"]!=nil;
-        if(caps[GL_ALPHA_TEST]&&alphaFunc!=GL_ALWAYS&&!modifierDisabled)
-            material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:kAlphaTestModifier};
+        // Alpha test is the only piece that would need custom GPU code, and shaderModifiers turn
+        // out to be unusable on watchOS: every material carrying one stops rendering entirely,
+        // which is why geometry only appeared with MCPE_ALPHA_TEST_DISABLE set. Three runs with
+        // different uniform forms and compared variables all failed the same way.
+        //
+        // The game only calls glAlphaFunc(GL_GREATER, 0.1), which in practice means cut-out
+        // textures such as leaves, glass and plants. That is reproduced without a shader by
+        // switching the material to alpha blending and disabling depth writes, so cut-out
+        // pixels blend away instead of being discarded. Opaque geometry is unaffected because
+        // its textures have alpha 1.
+        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture;
+        if(cutout){
+            material.blendMode=SCNBlendModeAlpha;
+            material.writesToDepthBuffer=false;
+            material.readsFromDepthBuffer=true;
+        }
         return material;
     }
 
