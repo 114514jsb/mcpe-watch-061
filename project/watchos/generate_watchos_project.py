@@ -200,6 +200,8 @@ def main():
             relative_path = path.relative_to(HERE).as_posix()
             project.add_file(relative_path,target_name=TARGET,force=True)
     project.add_file("MinecraftPEWatch/Assets.xcassets",target_name=TARGET,force=True)
+    for resource in ("foliagecolor.png", "grasscolor.png"):
+        project.add_file(f"../../data/images/misc/{resource}",target_name=TARGET,force=True)
 
     config_list = project.objects[target.buildConfigurationList]
     configs = [project.objects[x] for x in config_list.buildConfigurations]

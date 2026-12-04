@@ -48,6 +48,8 @@ for phase_id in target.buildPhases:
 
 required_sources={"WatchGLSoftware.cpp","WatchEngineBridge.mm","AppPlatform_watchOS.mm","WatchOpenAL.mm","MinecraftPEWatchApp.swift","WatchGameController.swift","WatchGameView.swift","NinecraftApp.cpp","SoundEngine.mm","SoundSystemAL.cpp"}
 for name in sorted(required_sources):require(source_names.count(name)==1,f"Expected one compiled {name}, got {source_names.count(name)}")
+for name in ("foliagecolor.png","grasscolor.png"):
+    require(resource_names.count(name)==1,f"Required biome color resource is missing: {name}")
 for name in ("main.mm","minecraftpeAppDelegate.mm","EAGLView.m","AppPlatform_iOS.mm","WatchGameScene.swift","WatchGLRenderer.mm","WatchGLShaders.metal"):
     require(name not in source_names,f"Obsolete source is still compiled: {name}")
 for name in source_names:
