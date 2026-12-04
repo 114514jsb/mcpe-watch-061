@@ -164,19 +164,35 @@ public:
         cameraNode.camera=camera;
         cameraNode.position=SCNVector3Make(0,0,0);
         [scene.rootNode addChildNode:cameraNode];
-        // One-off probe: an opaque magenta quad in view space. If this is visible the SK3DNode
-        // pipeline works and any missing geometry is a game-side transform problem.
+        // One-off probe, fully decoupled from GL state: its own scene, a default perspective
+        // camera and an opaque quad at the origin. If this is invisible the SK3DNode pipeline
+        // itself renders nothing; if visible, the fault is in the GL projection/transform path.
         static BOOL probe=[[NSProcessInfo processInfo] environment][@"MCPE_SCENE_PROBE"]!=nil;
         if(probe&&layerCount==0){
+            SCNScene* probeScene=[SCNScene scene];
+            probeScene.background.contents=[SKColor clearColor];
+            SCNCamera* probeCamera=[SCNCamera camera];
+            SCNNode* probeCameraNode=[SCNNode node];
+            probeCameraNode.camera=probeCamera;
+            probeCameraNode.position=SCNVector3Make(0,0,5);
+            [probeScene.rootNode addChildNode:probeCameraNode];
             SCNMaterial* probeMaterial=[SCNMaterial material];
             probeMaterial.lightingModelName=SCNLightingModelConstant;
             probeMaterial.diffuse.contents=[SKColor magentaColor];
             probeMaterial.doubleSided=YES;
             SCNNode* probeNode=[SCNNode nodeWithGeometry:[SCNPlane planeWithWidth:2 height:2]];
             probeNode.geometry.materials=@[probeMaterial];
-            probeNode.position=SCNVector3Make(0,0,-5);
-            [scene.rootNode addChildNode:probeNode];
-            NSLog(@"MCPE_SCENE_PROBE added magenta quad at z=-5");
+            [probeScene.rootNode addChildNode:probeNode];
+            SK3DNode* probeDisplay=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
+            probeDisplay.scnScene=probeScene;
+            probeDisplay.pointOfView=probeCameraNode;
+            probeDisplay.autoenablesDefaultLighting=NO;
+            probeDisplay.playing=NO;
+            probeDisplay.loops=NO;
+            probeDisplay.position=CGPointMake(width*0.5,height*0.5);
+            probeDisplay.zPosition=1000;
+            [outerScene addChild:probeDisplay];
+            NSLog(@"MCPE_SCENE_PROBE added decoupled magenta quad with default camera");
         }
         SK3DNode* display=[SK3DNode nodeWithViewportSize:CGSizeMake(width,height)];
         display.scnScene=scene;
