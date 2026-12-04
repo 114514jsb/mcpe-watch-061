@@ -136,7 +136,8 @@ def main():
         project.add_file(relative,tree="SDKROOT",target_name=TARGET,force=True,file_options=FileOptions(embed_framework=False,code_sign_on_copy=False))
     for path in sorted((HERE / "MinecraftPEWatch").rglob("*")):
         if path.is_file() and path.suffix in {".swift",".mm",".cpp",".h"}:
-            project.add_file(str(path.relative_to(HERE)),target_name=TARGET,force=True)
+            relative_path = path.relative_to(HERE).as_posix()
+            project.add_file(relative_path,target_name=TARGET,force=True)
     project.add_file("MinecraftPEWatch/Assets.xcassets",target_name=TARGET,force=True)
 
     config_list = project.objects[target.buildConfigurationList]
