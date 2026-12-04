@@ -142,7 +142,7 @@ TextureId Textures::assignTexture( const std::string& resourceName, const Textur
 	idMap.insert(std::make_pair(resourceName, id));
 	loadedImages.insert(std::make_pair(id, img));
 #ifdef PLATFORM_WATCHOS
-	LOGI("MCPE_TEXTURE id=%d name=%s size=%dx%d format=%d\n", id, resourceName.c_str(), img.w, img.h, (int)img.format);
+	fprintf(stderr, "MCPE_TEXTURE id=%d name=%s size=%dx%d format=%d\n", id, resourceName.c_str(), img.w, img.h, (int)img.format);
 #endif
 
 	return id;

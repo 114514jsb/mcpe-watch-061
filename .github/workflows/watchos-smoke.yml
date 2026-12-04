@@ -79,6 +79,7 @@ jobs:
           grep 'MCPE_RENDER frame=.*pixels' logs/app-console.log | tail -20 || true
           grep 'MCPE_STAGE' logs/app-console.log || true
           grep 'MCPE_DRAW_DARK' logs/app-console.log || true
+          grep 'MCPE_DRAW_TEXTURE' logs/app-console.log || true
           grep 'MCPE_TEXTURE' logs/app-console.log || true
 
       - name: Verify rendered frames are not black

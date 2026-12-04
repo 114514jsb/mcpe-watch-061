@@ -67,6 +67,9 @@ TextureData AppPlatform_watchOS::loadTexture(const std::string& filename, bool) 
     CGContextRef context = CGBitmapContextCreate(out.data, out.w, out.h, 8, out.w * 4, colorSpace,
         kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGContextDrawImage(context, CGRectMake(0, 0, out.w, out.h), image);
+    unsigned long long checksum = 0;
+    for (int i = 0; i < out.numBytes; ++i) checksum = checksum * 131 + out.data[i];
+    fprintf(stderr, "MCPE_TEXTURE_DECODE name=%s size=%dx%d checksum=%llu\n", filename.c_str(), out.w, out.h, checksum);
     CGContextRelease(context);
     CGColorSpaceRelease(colorSpace);
     CGImageRelease(image);
