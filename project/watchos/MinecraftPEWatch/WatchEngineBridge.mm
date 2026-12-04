@@ -44,8 +44,8 @@ struct EngineState {
     _engine.context.platform = _engine.platform;
     _engine.context.doRender = false;
     _engine.app = new NinecraftApp();
-    NSArray* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
-    NSArray* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
+    NSArray<NSString*>* documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSArray<NSString*>* caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
     _engine.app->externalStoragePath = documents.firstObject.UTF8String ?: "";
     _engine.app->externalCacheStoragePath = caches.firstObject.UTF8String ?: "";
     [NSUserDefaults.standardUserDefaults registerDefaults:@{
@@ -55,7 +55,7 @@ struct EngineState {
         @"mp_username": @"WatchPlayer"
     }];
     WatchGLBeginFrame();
-    _engine.app->init(_engine.context);
+    _engine.app->App::init(_engine.context);
     _engine.app->setSize(width, height);
     _userInputStatus = -1;
     _userInput = @[];

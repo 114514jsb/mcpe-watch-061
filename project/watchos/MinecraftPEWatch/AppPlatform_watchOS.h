@@ -21,7 +21,7 @@ public:
     int getScreenHeight() override;
     float getPixelsPerMillimeter() override;
     bool isNetworkEnabled(bool onlyWifiAllowed) override;
-    StringVector getOptionStrings() override;
+    StringVector getOptionStrings();
     bool isPowerVR() override;
     bool isSuperFast() override;
     bool supportsTouchscreen() override;
