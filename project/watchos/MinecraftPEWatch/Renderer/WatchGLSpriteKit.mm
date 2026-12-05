@@ -94,6 +94,10 @@ public:
     int alphaTestMode=1;
     // Bit per GL layer, so a single band can be isolated to find out what it draws.
     int bandMask=7;
+    // glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR) has no SceneKit equivalent, so the multiplier
+    // texture is built on the CPU. One entry is enough: only the vignette uses this blend.
+    SKTexture* darkenTexture=nil;
+    uint64_t darkenTextureKey=0;
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
@@ -274,11 +278,41 @@ public:
     SCNGeometrySource* geometrySource(NSData* data,SCNGeometrySourceSemantic semantic,NSInteger count,NSInteger components){
         return[SCNGeometrySource geometrySourceWithData:data semantic:semantic vectorCount:count floatComponents:YES componentsPerVector:components bytesPerComponent:sizeof(float) dataOffset:0 dataStride:components*sizeof(float)];
     }
-    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture,bool orthographic){
+    // glBlendFunc(GL_ZERO, GL_ONE_MINUS_SRC_COLOR) darkens the frame by the source colour. SceneKit
+    // has no such mode, so the texture is turned into the multiplier 1 - colour * texture and drawn
+    // with SCNBlendModeMultiply, which reproduces the blend exactly.
+    SKTexture* makeDarkenTexture(const TextureState& texture){
+        uint64_t key=(uint64_t)boundTexture<<32
+            |(uint64_t)(clampf(currentColor.x,0,1)*255)<<24
+            |(uint64_t)(clampf(currentColor.y,0,1)*255)<<16
+            |(uint64_t)(clampf(currentColor.z,0,1)*255)<<8
+            |(uint64_t)(clampf(currentColor.w,0,1)*255);
+        if(darkenTexture&&key==darkenTextureKey)return darkenTexture;
+        int w=texture.width,h=texture.height;
+        if(w<=0||h<=0||texture.pixels.size()<(size_t)w*h*4)return nil;
+        std::vector<uint8_t> multiplied(texture.pixels.size());
+        float red=clampf(currentColor.x,0,1),green=clampf(currentColor.y,0,1),blue=clampf(currentColor.z,0,1);
+        for(size_t index=0;index+3<texture.pixels.size();index+=4){
+            multiplied[index]=(uint8_t)(255.0f*(1.0f-texture.pixels[index]/255.0f*red));
+            multiplied[index+1]=(uint8_t)(255.0f*(1.0f-texture.pixels[index+1]/255.0f*green));
+            multiplied[index+2]=(uint8_t)(255.0f*(1.0f-texture.pixels[index+2]/255.0f*blue));
+            multiplied[index+3]=255;
+        }
+        darkenTexture=makeTexture(w,h,multiplied);
+        darkenTextureKey=key;
+        return darkenTexture;
+    }
+
+    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture,bool orthographic,bool darken){
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
         material.lightingModelName=SCNLightingModelConstant;
-        material.diffuse.contents=hasTexture?texture->texture:whiteTexture;
+        if(darken&&hasTexture&&texture){
+            SKTexture* multiplier=makeDarkenTexture(*texture);
+            material.diffuse.contents=multiplier?multiplier:whiteTexture;
+        }else{
+            material.diffuse.contents=hasTexture?texture->texture:whiteTexture;
+        }
         if(hasTexture){
             BOOL linear=texture->magFilter==GL_LINEAR;
             material.diffuse.magnificationFilter=linear?SCNFilterModeLinear:SCNFilterModeNearest;
@@ -295,6 +329,7 @@ public:
         material.doubleSided=!caps[GL_CULL_FACE];
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
         if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
+        else if(darken)material.blendMode=SCNBlendModeMultiply;
         else if(blendDst==GL_ONE)material.blendMode=SCNBlendModeAdd;
         else if(blendDst==GL_ZERO&&blendSrc==GL_DST_COLOR)material.blendMode=SCNBlendModeMultiply;
         else material.blendMode=SCNBlendModeAlpha;
@@ -308,7 +343,7 @@ public:
         // leaves, glass and plants. Discarding those texels needs a fragment shader, and a shader
         // modifier is the only custom shader entry point watchOS exposes. Depth is written as
         // usual, so cut-out geometry sorts correctly against everything behind it.
-        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture;
+        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
         if(cutout){
             if(alphaTestMode==1){
                 NSString* modifier=[NSString stringWithFormat:@"if (_surface.diffuse.a < %.4f) discard_fragment();",alphaRef];
@@ -349,6 +384,9 @@ public:
         // An orthographic projection keeps w at 1 for every vertex. Those are the 2D layers, and
         // they have to be told apart because their depth has no meaning as a camera distance.
         const bool orthographic=projection.m[3]==0&&projection.m[7]==0&&projection.m[11]==0&&projection.m[15]==1;
+        // The vignette darkens the frame with dst * (1 - src). The colour is folded into the
+        // multiplier texture instead, so the geometry must not multiply it in a second time.
+        const bool darken=caps[GL_BLEND]&&blendSrc==GL_ZERO&&blendDst==GL_ONE_MINUS_SRC_COLOR;
         // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
         // nudging view-space depth away from the camera, since SceneKit exposes no polygon offset.
         float depthBias=0;
@@ -376,6 +414,7 @@ public:
                 :currentNormal;
             Vec4 lit=litColor(base,out.view,vertexNormal);
             out.color[0]=lit.x;out.color[1]=lit.y;out.color[2]=lit.z;out.color[3]=lit.w;
+            if(darken){out.color[0]=out.color[1]=out.color[2]=out.color[3]=1;}
             out.normal[0]=value.normal[0];out.normal[1]=value.normal[1];out.normal[2]=value.normal[2];
             // Apply the texture matrix on the CPU; no shader needed for it.
             Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
@@ -501,7 +540,7 @@ public:
         [geometry setBoundingBoxMin:&minimum max:&maximum];
         auto textureIterator=textures.find(boundTexture);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic);
+        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
         geometry.materials=@[material];
         if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
         if(dumpFrames>0)
@@ -531,6 +570,7 @@ public:
         auto rgba=rgbaPixels(w,h,format,type,pixels);
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
         texture.texture=makeTexture(texture.width,texture.height,texture.pixels);
+        darkenTexture=nil;darkenTextureKey=0;
     }
 
     static int componentSize(GLenum type){return(type==GL_BYTE||type==GL_UNSIGNED_BYTE)?1:((type==GL_SHORT||type==GL_UNSIGNED_SHORT)?2:4);}
