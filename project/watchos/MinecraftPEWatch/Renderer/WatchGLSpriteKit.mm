@@ -169,6 +169,8 @@ public:
     // Temporary: dumps every draw of a few frames so the submitted geometry can be inspected.
     int dumpFrames=0;
     bool dumpTriggered=false;
+    // Only a launch argument turns the dump on; left off it used to cost three 100 ms frames.
+    bool dumpRequested=false;
     // One-shot diagnostic for the first 2D draw, which only happens once the game reaches its HUD.
     bool orthoLogged=false;
     const char* currentStage="unknown";
@@ -1542,7 +1544,9 @@ public:
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
         SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
         geometry.materials=@[material];
-        if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
+        // The one-shot geometry dump is off unless someone asks for it: it walks every vertex and
+        // prints a line per draw for three frames, which showed up as a 120 ms stall at start-up.
+        if(dumpRequested&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
         if(dumpFrames>0){
             int cutoutTexels=0,solidTexels=0;
             if(hasTexture){
@@ -1591,14 +1595,21 @@ public:
         texture.dirty=true;
         // The version is bumped by ensureTexture once the SKTexture behind it is actually rebuilt,
         // not here: an upload is not a visible change until the texture object catches up.
-        // The alpha stamp only keys the cut-out mask. Walking the whole 256x256 atlas twelve times a
-        // frame cost several milliseconds of every frame, so only a sample of the texels is hashed:
-        // an animated atlas scrolls its colour, never its alpha, and a real alpha edit still moves
-        // the stamp because it touches many texels at once.
-        uint32_t signature=0;
+        // The alpha stamp only keys the cut-out mask. It used to be a rolling hash over a sample of
+        // the atlas, which changed on every animated frame: the mask, and the material carrying it,
+        // were then rebuilt ten times a frame - about twelve milliseconds of the frame, plus a spike
+        // whenever a full re-bake happened. Counts of surviving and opaque texels describe the same
+        // mask and do not move when the animation scrolls colours through it.
+        uint32_t surviving=0,solid=0,faded=0;
         const size_t texels=texture.pixels.size()/4;
         const size_t stride=texels>4096?4:1;
-        for(size_t index=0;index<texels;index+=stride)signature=signature*131u+texture.pixels[index*4+3];
+        for(size_t index=0;index<texels;index+=stride){
+            const uint8_t alpha=texture.pixels[index*4+3];
+            if(alpha>26)surviving++;
+            if(alpha>128)faded++;
+            if(alpha>230)solid++;
+        }
+        const uint32_t signature=surviving*2654435761u+faded*40503u+solid;
         if(signature!=texture.alphaSignature){
             texture.alphaSignature=signature;
         }
@@ -1675,6 +1686,7 @@ int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
+void WatchGLSetDumpEnabled(int enabled){if(g)g->dumpRequested=enabled!=0;}
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
