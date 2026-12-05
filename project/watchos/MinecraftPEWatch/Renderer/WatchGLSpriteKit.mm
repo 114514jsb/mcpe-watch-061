@@ -607,13 +607,24 @@ public:
                 minX=std::min(minX,x);maxX=std::max(maxX,x);
                 minY=std::min(minY,y);maxY=std::max(maxY,y);
             }
-            NSLog(@"MCPE_GPUDUMP frame=%llu layer=%ld order=%ld mode=0x%x vertices=%ld ortho=%d depthWrite=%d depthRead=%d blend=%ld texture=%d posX=[%.3f %.3f] posY=[%.3f %.3f] nodeT=[%.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f] lighting=%d",
+            // Where the geometry actually lands once SceneKit has applied the node transform and
+            // the host camera has projected it, computed here so it can be compared with GL.
+            float ndcMinX=1e30f,ndcMaxX=-1e30f,ndcMinY=1e30f,ndcMaxY=-1e30f,minDepth=1e30f,maxDepth=-1e30f;
+            int behindCamera=0;
+            for(size_t index=0;index+2<positions.size();index+=3){
+                Vec4 world=nodeTransform*Vec4{positions[index],positions[index+1],positions[index+2],1};
+                float depth=-world.z;
+                minDepth=std::min(minDepth,depth);maxDepth=std::max(maxDepth,depth);
+                if(depth<=0.0001f){behindCamera++;continue;}
+                float ndcX=world.x/(tanHalfFov*aspect*depth),ndcY=world.y/(tanHalfFov*depth);
+                ndcMinX=std::min(ndcMinX,ndcX);ndcMaxX=std::max(ndcMaxX,ndcX);
+                ndcMinY=std::min(ndcMinY,ndcY);ndcMaxY=std::max(ndcMaxY,ndcY);
+            }
+            NSLog(@"MCPE_GPUDUMP frame=%llu layer=%ld order=%ld mode=0x%x vertices=%ld ortho=%d depthWrite=%d depthRead=%d blend=%ld doubleSided=%d cull=%ld texture=%d depth=[%.4f %.4f] behind=%d ndcX=[%.3f %.3f] ndcY=[%.3f %.3f] trans=[%.4f %.4f %.4f] lighting=%d",
                 (unsigned long long)diagnosticFrame,(long)layerCount,(long)(layerCount*100000+drawSequence),mode,(long)vertexCount,orthographic?1:0,
-                material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,hasTexture?1:0,
-                minX,maxX,minY,maxY,
-                nodeTransform.m[0],nodeTransform.m[1],nodeTransform.m[2],nodeTransform.m[3],
-                nodeTransform.m[4],nodeTransform.m[5],nodeTransform.m[6],nodeTransform.m[7],
-                nodeTransform.m[8],nodeTransform.m[9],nodeTransform.m[10],nodeTransform.m[11],
+                material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,material.doubleSided?1:0,(long)material.cullMode,hasTexture?1:0,
+                minDepth,maxDepth,behindCamera,ndcMinX,ndcMaxX,ndcMinY,ndcMaxY,
+                nodeTransform.m[12],nodeTransform.m[13],nodeTransform.m[14],
                 caps[GL_LIGHTING]?1:0);
         }
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
