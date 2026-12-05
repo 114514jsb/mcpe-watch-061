@@ -97,6 +97,9 @@ public:
     uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
     // Time spent inside draw() this frame, to tell the renderer's cost from the game's.
     double drawSeconds=0;
+    // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
+    double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
+    uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
     // Temporary: dumps every draw of a few frames so the submitted geometry can be inspected.
     int dumpFrames=0;
     bool dumpTriggered=false;
@@ -183,6 +186,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
+        replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
     }
 
@@ -630,13 +634,16 @@ public:
     }
 
     void upload(TextureState& texture,int x,int y,int w,int h,GLenum format,GLenum type,const void* pixels,bool allocateTexture){
-        if(w<0||h<0||x<0||y<0||(!allocateTexture&&(x+w>texture.width||y+h>texture.height))){error=GL_INVALID_VALUE;return;}
+        NSTimeInterval uploadStarted=NSDate.timeIntervalSinceReferenceDate;
+        uploadCalls++;
+        if(w<0||h<0||x<0||y<0||(!allocateTexture&&(x+w>texture.width||y+h>texture.height))){error=GL_INVALID_VALUE;uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;return;}
         if(allocateTexture){texture.width=w;texture.height=h;texture.pixels.assign((size_t)std::max(0,w)*std::max(0,h)*4,0);}
         if(w==0||h==0)return;
         auto rgba=rgbaPixels(w,h,format,type,pixels);
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
         texture.texture=makeTexture(texture.width,texture.height,texture.pixels);
         darkenTexture=nil;darkenTextureKey=0;
+        uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;
     }
 
     static int componentSize(GLenum type){return(type==GL_BYTE||type==GL_UNSIGNED_BYTE)?1:((type==GL_SHORT||type==GL_UNSIGNED_SHORT)?2:4);}
@@ -682,7 +689,7 @@ public:
 static Context* g=nullptr;
 static bool record(const std::function<void()>& function){if(!g||!g->recordingList||g->replaying)return false;g->lists[g->recordingList].commands.push_back(function);return true;}
 static void setError(GLenum value){if(g&&g->error==GL_NO_ERROR)g->error=value;}
-static void replay(GLuint id){if(!g)return;auto iterator=g->lists.find(id);if(iterator==g->lists.end())return;bool previous=g->replaying;g->replaying=true;auto commands=iterator->second.commands;for(auto& command:commands)command();g->replaying=previous;}
+static void replay(GLuint id){if(!g)return;auto iterator=g->lists.find(id);if(iterator==g->lists.end())return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->replayCalls++;bool previous=g->replaying;g->replaying=true;auto commands=iterator->second.commands;for(auto& command:commands)command();g->replaying=previous;g->replaySeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
 }
 
 extern "C" {
@@ -699,13 +706,13 @@ uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
 void glBlendFunc(GLenum source,GLenum destination){if(record([=]{glBlendFunc(source,destination);}))return;if(g){g->blendSrc=source;g->blendDst=destination;}}
-void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);}
-void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;auto& bytes=g->buffers[g->boundBuffer].bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);return;}if(data)std::memcpy(bytes.data()+offset,data,size);}
+void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
+void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& bytes=g->buffers[g->boundBuffer].bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;return;}if(data)std::memcpy(bytes.data()+offset,data,size);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
 void glCallList(GLuint id){if(record([=]{glCallList(id);}))return;replay(id);}
 void glCallLists(GLsizei count,GLenum type,const GLvoid* pointer){std::vector<GLuint> ids;for(int index=0;index<count;index++){if(type==GL_UNSIGNED_INT)ids.push_back(((const GLuint*)pointer)[index]);else if(type==GL_UNSIGNED_BYTE)ids.push_back(((const GLubyte*)pointer)[index]);else if(type==GL_INT)ids.push_back(((const GLint*)pointer)[index]);}if(record([ids]{for(GLuint id:ids)replay(id);}))return;for(GLuint id:ids)replay(id);}
 void glClear(GLbitfield mask){if(record([=]{glClear(mask);}))return;if(g)g->clear(mask);}
