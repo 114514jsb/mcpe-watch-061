@@ -63,6 +63,11 @@ struct EngineState {
     _engine.app->App::init(_engine.context);
     NSLog(@"MCPE_RENDER after App::init");
     BOOL autoWorld = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
+    NSArray<NSString*>* arguments = NSProcessInfo.processInfo.arguments;
+    NSUInteger alphaIndex = [arguments indexOfObject:@"-MCPEAlphaTest"];
+    NSString* alphaMode = (alphaIndex != NSNotFound && alphaIndex + 1 < arguments.count) ? arguments[alphaIndex + 1] : @"modifier";
+    WatchGLSetAlphaTestMode([alphaMode isEqualToString:@"blend"] ? 0 : 1);
+    NSLog(@"MCPE_RENDER alphaTest=%@", alphaMode);
     if (autoWorld) {
         WatchGLSetStageDiagnostics(1);
         _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);

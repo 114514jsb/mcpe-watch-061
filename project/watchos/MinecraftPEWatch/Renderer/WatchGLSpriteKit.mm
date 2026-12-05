@@ -1,5 +1,6 @@
 #import <SpriteKit/SpriteKit.h>
 #import <SceneKit/SceneKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Foundation/Foundation.h>
 #include "WatchGLRenderer.h"
 #include <GLES/gl.h>
@@ -84,10 +85,14 @@ public:
     GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;
     uint64_t invalidVertexReads=0,diagnosticFrame=0,drawCalls=0;
     uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
+    // Time spent inside draw() this frame, to tell the renderer's cost from the game's.
+    double drawSeconds=0;
     // Temporary: dumps every draw of a few frames so the submitted geometry can be inspected.
     int dumpFrames=0;
     bool dumpTriggered=false;
     const char* currentStage="unknown";
+    // 1 discards cut-out texels with a fragment shader modifier, 0 blends them away.
+    int alphaTestMode=1;
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
@@ -161,7 +166,7 @@ public:
         outerScene.fogDensityExponent=1;
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
-        orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;
+        orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
         if(dumpFrames>0)dumpFrames--;
     }
 
@@ -268,7 +273,7 @@ public:
     SCNGeometrySource* geometrySource(NSData* data,SCNGeometrySourceSemantic semantic,NSInteger count,NSInteger components){
         return[SCNGeometrySource geometrySourceWithData:data semantic:semantic vectorCount:count floatComponents:YES componentsPerVector:components bytesPerComponent:sizeof(float) dataOffset:0 dataStride:components*sizeof(float)];
     }
-    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture){
+    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture,bool orthographic){
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
         material.lightingModelName=SCNLightingModelConstant;
@@ -280,8 +285,12 @@ public:
             material.diffuse.wrapS=texture->wrapS==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
             material.diffuse.wrapT=texture->wrapT==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
-        material.readsFromDepthBuffer=caps[GL_DEPTH_TEST]&&depthFunc!=GL_ALWAYS;
-        material.writesToDepthBuffer=depthMask;
+        // A depth clear between GL layers cannot be reproduced inside a single SceneKit pass, so
+        // a later band must not be rejected by the depth an earlier band wrote. The 2D layers need
+        // no depth at all: their elements are drawn in submission order at one flat distance.
+        bool bandAfterDepthClear=layerCount>1;
+        material.readsFromDepthBuffer=caps[GL_DEPTH_TEST]&&depthFunc!=GL_ALWAYS&&!orthographic&&!bandAfterDepthClear;
+        material.writesToDepthBuffer=depthMask&&!orthographic;
         material.doubleSided=!caps[GL_CULL_FACE];
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
         if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
@@ -294,21 +303,20 @@ public:
         if(colorMask[2])mask|=SCNColorMaskBlue;
         if(colorMask[3])mask|=SCNColorMaskAlpha;
         material.colorBufferWriteMask=mask;
-        // Alpha test is the only piece that would need custom GPU code, and shaderModifiers turn
-        // out to be unusable on watchOS: every material carrying one stops rendering entirely,
-        // which is why geometry only appeared with MCPE_ALPHA_TEST_DISABLE set. Three runs with
-        // different uniform forms and compared variables all failed the same way.
-        //
-        // The game only calls glAlphaFunc(GL_GREATER, 0.1), which in practice means cut-out
-        // textures such as leaves, glass and plants. That is reproduced without a shader by
-        // switching the material to alpha blending and disabling depth writes, so cut-out
-        // pixels blend away instead of being discarded. Opaque geometry is unaffected because
-        // its textures have alpha 1.
+        // The game only calls glAlphaFunc(GL_GREATER, 0.1), which means cut-out textures such as
+        // leaves, glass and plants. Discarding those texels needs a fragment shader, and a shader
+        // modifier is the only custom shader entry point watchOS exposes. Depth is written as
+        // usual, so cut-out geometry sorts correctly against everything behind it.
         bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture;
         if(cutout){
-            material.blendMode=SCNBlendModeAlpha;
-            material.writesToDepthBuffer=false;
-            material.readsFromDepthBuffer=true;
+            if(alphaTestMode==1){
+                NSString* modifier=[NSString stringWithFormat:@"if (_surface.diffuse.a < %.4f) discard_fragment();",alphaRef];
+                material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:modifier};
+            }else{
+                // Fallback when the modifier cannot be used: blend the cut-out texels away. Depth
+                // is still written, so what is behind a cut-out texel is hidden instead of shown.
+                material.blendMode=SCNBlendModeAlpha;
+            }
         }
         return material;
     }
@@ -331,6 +339,7 @@ public:
     }
     void draw(GLenum mode,GLint first,GLsizei count){
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
+        CFTimeInterval drawStarted=CACurrentMediaTime();
         ensureLayer();
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
@@ -490,7 +499,7 @@ public:
         [geometry setBoundingBoxMin:&minimum max:&maximum];
         auto textureIterator=textures.find(boundTexture);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr);
+        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic);
         geometry.materials=@[material];
         if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
         if(dumpFrames>0)
@@ -509,6 +518,7 @@ public:
         [outerScene.rootNode addChildNode:node];
         applyFog(outerScene);
         drawCalls++;
+        drawSeconds+=CACurrentMediaTime()-drawStarted;
     }
 
     void upload(TextureState& texture,int x,int y,int w,int h,GLenum format,GLenum type,const void* pixels,bool allocateTexture){
@@ -578,7 +588,8 @@ int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices);}}
+void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}

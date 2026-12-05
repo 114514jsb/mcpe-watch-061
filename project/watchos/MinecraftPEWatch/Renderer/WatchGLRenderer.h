@@ -25,6 +25,8 @@ int WatchGLHeight(void);
 uint64_t WatchGLInvalidVertexReads(void);
 void WatchGLSetStageDiagnostics(int enabled);
 void WatchGLStage(const char* stage);
+// 1 discards cut-out texels with a fragment shader modifier, 0 blends them away instead.
+void WatchGLSetAlphaTestMode(int mode);
 
 #ifdef __cplusplus
 }
