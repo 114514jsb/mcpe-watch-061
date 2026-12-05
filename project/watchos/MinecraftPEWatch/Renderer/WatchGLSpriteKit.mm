@@ -125,6 +125,8 @@ public:
     // Temporary: dumps every draw of a few frames so the submitted geometry can be inspected.
     int dumpFrames=0;
     bool dumpTriggered=false;
+    // One-shot diagnostic for the first 2D draw, which only happens once the game reaches its HUD.
+    bool orthoLogged=false;
     const char* currentStage="unknown";
     // 1 discards cut-out texels with a fragment shader modifier, 0 blends them away.
     int alphaTestMode=1;
@@ -746,8 +748,8 @@ public:
             NSInteger primitiveCount=primitive==SCNGeometryPrimitiveTypeLine?(NSInteger)(indices.size()/2):(primitive==SCNGeometryPrimitiveTypePoint?(NSInteger)indices.size():(NSInteger)(indices.size()/3));
             SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitiveCount bytesPerIndex:sizeof(uint32_t)];
             geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
-            SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
-            [geometry setBoundingBoxMin:&minimum max:&maximum];
+            // SceneKit derives the bounding volume from the vertex data. An artificial +-100000 box
+            // made every node intersect the whole frustum, which confused culling and depth sorting.
             material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
             geometry.materials=@[material];
             // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
@@ -806,7 +808,8 @@ public:
         node.transform=transform;
         node.hidden=NO;
         node.renderingOrder=layerCount*100000+drawSequence++;
-        if(orthographic&&stageDiagnostics&&(diagnosticFrame==30||diagnosticFrame==60)){
+        if(orthographic&&stageDiagnostics&&!orthoLogged){
+            orthoLogged=true;
             float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
             for(int index=0;index<count;index++){
                 CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
