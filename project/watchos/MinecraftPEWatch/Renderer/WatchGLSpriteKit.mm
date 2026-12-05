@@ -1,6 +1,5 @@
 #import <SpriteKit/SpriteKit.h>
 #import <SceneKit/SceneKit.h>
-#import <QuartzCore/QuartzCore.h>
 #import <Foundation/Foundation.h>
 #include "WatchGLRenderer.h"
 #include <GLES/gl.h>
@@ -339,7 +338,7 @@ public:
     }
     void draw(GLenum mode,GLint first,GLsizei count){
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
-        CFTimeInterval drawStarted=CACurrentMediaTime();
+        NSTimeInterval drawStarted=NSDate.timeIntervalSinceReferenceDate;
         ensureLayer();
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
@@ -518,7 +517,7 @@ public:
         [outerScene.rootNode addChildNode:node];
         applyFog(outerScene);
         drawCalls++;
-        drawSeconds+=CACurrentMediaTime()-drawStarted;
+        drawSeconds+=NSDate.timeIntervalSinceReferenceDate-drawStarted;
     }
 
     void upload(TextureState& texture,int x,int y,int w,int h,GLenum format,GLenum type,const void* pixels,bool allocateTexture){
