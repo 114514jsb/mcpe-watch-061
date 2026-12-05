@@ -84,6 +84,10 @@ public:
     GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;
     uint64_t invalidVertexReads=0,diagnosticFrame=0,drawCalls=0;
     uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
+    // Temporary: dumps every draw of a few frames so the submitted geometry can be inspected.
+    int dumpFrames=0;
+    bool dumpTriggered=false;
+    const char* currentStage="unknown";
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
@@ -150,9 +154,15 @@ public:
             [outerScene.rootNode addChildNode:cameraNode];
         }
         outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
+        // Start every frame without fog; a fogged draw re-enables it below. A far end distance is
+        // the safe way to switch it off, since a zero-length range makes the fog factor undefined.
+        outerScene.fogStartDistance=0;
+        outerScene.fogEndDistance=1.0e9;
+        outerScene.fogDensityExponent=1;
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;
+        if(dumpFrames>0)dumpFrames--;
     }
 
     // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
@@ -235,10 +245,12 @@ public:
     }
 
     // Fog is applied after the texture multiply, so it cannot be folded into the vertex colour.
-    // SceneKit's built-in fog is used instead and driven from the GL fog state.
+    // SceneKit's built-in fog is used instead and driven from the GL fog state. A draw with fog
+    // disabled leaves the scene's fog alone: the 2D layers and the hand are drawn after the world
+    // and would otherwise wipe the fog that the world just set.
     // Not const: caps[] uses operator[], which would insert into the map.
     void applyFog(SCNScene* scene){
-        if(!caps[GL_FOG]){scene.fogColor=[SKColor clearColor];scene.fogStartDistance=0;scene.fogEndDistance=0;scene.fogDensityExponent=0;return;}
+        if(!caps[GL_FOG])return;
         scene.fogColor=[SKColor colorWithRed:fogColor.x green:fogColor.y blue:fogColor.z alpha:fogColor.w];
         if(fogMode==GL_LINEAR){
             // SceneKit linear fog matches glFogf(GL_FOG_START/GL_FOG_END) directly.
@@ -364,6 +376,8 @@ public:
         std::vector<uint32_t> indices;
         enum PrimitiveKind{kPolygon,kSegment,kPoint};
         SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
+        float nearestDepth=1e30f,farthestDepth=-1e30f,widestNdc=0;
+        int verticesBeforeNear=0;
 
         // GL clips against the near plane before the perspective divide, and so must this: a
         // vertex behind the eye has no NDC position and would otherwise drag the whole triangle
@@ -402,6 +416,11 @@ public:
             uint32_t base=(uint32_t)(positions.size()/3);
             for(const ClipVertex& value:clippedVertices){
                 Vec4 clip=projection*value.view;
+                float inverse=clip.w>0.000001f?1.0f/clip.w:0.0f;
+                widestNdc=std::max(widestNdc,std::max(std::fabs(clip.x*inverse),std::fabs(clip.y*inverse)));
+                nearestDepth=std::min(nearestDepth,-value.view.z);
+                farthestDepth=std::max(farthestDepth,-value.view.z);
+                if(-value.view.z<minimumDistance)verticesBeforeNear++;
                 Vec4 cameraSpace=projectToCamera(value.view,clip,orthographic,tanHalfFov,aspect,minimumDistance,maximumDistance);
                 positions.insert(positions.end(),{cameraSpace.x,cameraSpace.y,cameraSpace.z+depthBias});
                 normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
@@ -471,7 +490,17 @@ public:
         [geometry setBoundingBoxMin:&minimum max:&maximum];
         auto textureIterator=textures.find(boundTexture);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        geometry.materials=@[makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr)];
+        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr);
+        geometry.materials=@[material];
+        if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
+        if(dumpFrames>0)
+            NSLog(@"MCPE_DUMP frame=%llu prevStage=%s order=%ld mode=0x%x count=%d vertices=%ld ortho=%d near=%.3f far=%.3f widestNdc=%.2f beforeNear=%d depthWrite=%d depthRead=%d cull=%d doubleSided=%d blend=%ld texture=%d fog=%d proj=[%.4f %.4f %.4f %.4f %.4f] mv=[%.3f %.3f %.3f]",
+                (unsigned long long)diagnosticFrame,currentStage,(long)(layerCount*100000+drawSequence),mode,count,(long)vertexCount,orthographic?1:0,
+                nearestDepth,farthestDepth,widestNdc,verticesBeforeNear,
+                material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,
+                material.cullMode==SCNCullModeFront?1:0,material.doubleSided?1:0,(long)material.blendMode,hasTexture?1:0,caps[GL_FOG]?1:0,
+                projection.m[0],projection.m[5],projection.m[10],projection.m[14],projection.m[11],
+                modelView.m[12],modelView.m[13],modelView.m[14]);
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
         // the depth clears the game issues between passes.
@@ -549,7 +578,7 @@ int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
-void WatchGLStage(const char* stage){if(g&&g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu",(unsigned long long)g->diagnosticFrame,stage?stage:"unknown",(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices);}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
