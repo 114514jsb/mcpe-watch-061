@@ -117,6 +117,8 @@ public:
     uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
     // Time spent inside draw() this frame, to tell the renderer's cost from the game's.
     double drawSeconds=0;
+    // How many draws were served from the geometry cache this frame, and how many had to be built.
+    uint64_t cacheHits=0,cacheMisses=0;
     // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
     double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
     uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
@@ -229,6 +231,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
+        cacheHits=0;cacheMisses=0;
         replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
     }
@@ -485,10 +488,12 @@ public:
         result.m[1]=projection.m[1]*scaleY;result.m[5]=projection.m[5]*scaleY;
         result.m[9]=projection.m[9]*scaleY;result.m[13]=projection.m[13]*scaleY;
         if(orthographic){
-            // A 2D layer has no meaningful depth, so it gets a shallow but real depth range and is
-            // drawn in submission order. A depth clear between GL layers cannot be reproduced inside
-            // a single SceneKit pass, so the layers are separated by rendering order instead.
-            result.m[2]=0;result.m[6]=0;result.m[10]=0.35f;result.m[14]=-planeDistance;
+            // A 2D layer has no meaningful depth, so it is flattened onto one plane in front of the
+            // camera and drawn in submission order. The z scale is 1 (invertible) and the caller
+            // cancels the model-view z translation afterwards, which pins every 2D vertex to that
+            // plane. A tiny scale here made the transform nearly singular and SceneKit dropped the
+            // node, so the hearts and hotbar were never drawn.
+            result.m[2]=0;result.m[6]=0;result.m[10]=1;result.m[14]=0;
         }else{
             // The real view depth is kept, so SceneKit's depth buffer and fog see what GL saw.
             result.m[2]=0;result.m[6]=0;result.m[10]=1;result.m[14]=0;
@@ -603,6 +608,8 @@ public:
         if(caps[GL_CULL_FACE])key.flags|=32u;
         if(caps[GL_DEPTH_TEST])key.flags|=64u;
         if(depthMask)key.flags|=128u;
+        // Lighting decides whether the geometry carries the custom vertex stage at all.
+        if(caps[GL_LIGHTING])key.flags|=256u;
         if(hasTexture){
             if(textureIterator->second.minFilter==GL_LINEAR)key.textureFlags|=1u;
             if(textureIterator->second.magFilter==GL_LINEAR)key.textureFlags|=2u;
@@ -613,6 +620,10 @@ public:
         // The vertex stage runs on the GPU. The node transform carries the GL model-view rescaled
         // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
         Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
+        // The GUI's model-view only translates by -2000 (its z is meaningless). Cancelling that
+        // translation keeps every 2D vertex on the plane, instead of letting the large z push the
+        // layer microns wide at the centre of the screen.
+        if(orthographic)nodeTransform.m[14]=-std::max(minimumDistance,2.0f)-modelView.m[14];
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
 
@@ -623,7 +634,7 @@ public:
         bool cacheable=vertex.buffer!=0
             &&(!texCoord.enabled||texCoord.buffer!=0)
             &&(!color.enabled||color.buffer!=0)
-            &&(!normal.enabled||normal.buffer!=0);
+            &&(!caps[GL_LIGHTING]||!normal.enabled||normal.buffer!=0);
         if(cacheable){
             auto iterator=buffers.find(vertex.buffer);
             cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty()&&iterator->second.lastUploadFrame+2<frameStamp;
@@ -636,9 +647,11 @@ public:
                 geometry=iterator->second.geometry;
                 vertexCount=iterator->second.vertexCount;
                 iterator->second.lastFrame=frameStamp;
+                cacheHits++;
             }
         }
         if(!geometry){
+            cacheMisses++;
             // Nothing is transformed here: the vertices go to the GPU exactly as GL handed them over.
             std::vector<float> positions,normals,colors,uvs;
             positions.reserve((size_t)count*3);normals.reserve((size_t)count*3);
@@ -709,7 +722,10 @@ public:
             [geometry setBoundingBoxMin:&minimum max:&maximum];
             SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
             geometry.materials=@[material];
-            geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
+            // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
+            // water pass - already have their colour in the vertex source, and a geometry modifier
+            // makes SceneKit take a slower custom path with no benefit.
+            if(caps[GL_LIGHTING])geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
             if(cacheable){
                 CachedGeometry entry;
                 entry.geometry=geometry;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
@@ -745,7 +761,7 @@ public:
             }
         }
 
-        bindLightingUniforms(geometry,modelView);
+        if(caps[GL_LIGHTING])bindLightingUniforms(geometry,modelView);
         // Nodes are pooled and reused so SceneKit keeps the geometry resident. The node is hidden at
         // the start of the frame and shown here; the rendering order still encodes the GL layer band.
         SCNNode* node=nil;
@@ -1065,7 +1081,7 @@ void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
