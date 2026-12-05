@@ -1037,7 +1037,22 @@ public:
             key.attributes[slot].stride=state.stride;
             key.attributes[slot].type=state.type;
             key.attributes[slot].size=components;
-            key.attributes[slot].generation=bufferBacked?stampAttribute(state):0;
+            if(bufferBacked){key.attributes[slot].generation=stampAttribute(state);return;}
+            // A client-side array has no upload to hang a stamp on, so the bytes this draw reads are
+            // stamped here. It is the draw's own vertex data - a couple of kilobytes, not the whole
+            // buffer - which is what makes the sky, the clouds and the HUD reuse their geometry on
+            // the frames where they did not actually change instead of rebuilding eleven of them.
+            uint64_t hash=1469598103934665603ull;
+            if(state.pointer){
+                const int componentBytes=componentSize(state.type);
+                const size_t perVertex=(size_t)components*(size_t)componentBytes;
+                const uint8_t* base=state.pointer+(size_t)first*(size_t)state.stride;
+                for(GLsizei index=0;index<count;index++){
+                    const uint8_t* row=base+(size_t)index*(size_t)state.stride;
+                    for(size_t byte=0;byte<perVertex;byte++)hash=(hash^(uint64_t)row[byte])*1099511628211ull;
+                }
+            }
+            key.attributes[slot].generation=hash;
         };
         identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
         std::memcpy(key.color,&currentColor,sizeof(key.color));
@@ -1087,13 +1102,17 @@ public:
         preSeconds+=tKey-tEnter;
         const double packBefore=packSeconds,scnBefore=scnSeconds,materialBefore=materialSeconds,nodeBefore=nodeSeconds;
 
-        // Stream buffers may be re-uploaded every frame; the content hash already tells whether the
-        // data changed, so only the buffer's existence matters here.
+        // Stream buffers may be re-uploaded every frame; the content stamp above tells whether the
+        // data changed, so only the buffer's existence matters here. Client-side arrays are stamped
+        // from the draw's own bytes, which makes them cacheable on the frames where they repeat.
         bool cacheable=bufferBacked;
-        if(cacheable){
+        if(bufferBacked){
             auto iterator=buffers.find(vertex.buffer);
             if(iterator==buffers.end()||iterator->second.bytes.empty()){cacheable=false;cacheNoBytes++;}
-        }else cacheNoBuffer++;
+        }else{
+            cacheable=vertex.pointer!=nullptr;
+            if(!cacheable)cacheNoBuffer++;
+        }
         SCNGeometry* geometry=nil;
         SCNMaterial* material=nil;
         NSInteger vertexCount=0;
