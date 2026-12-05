@@ -420,6 +420,13 @@ public:
         // y scale and the winding of every GUI quad is reversed. Culling would then drop the whole
         // layer, so 2D bands are always two-sided.
         material.doubleSided=!caps[GL_CULL_FACE]||orthographic;
+        if(orthographic){
+            // Put the 2D band in the opaque pass, ordered after the world by renderingOrder. As a
+            // transparent object SceneKit sorts it purely by depth, which is not what GL's layer
+            // order means.
+            material.writesToDepthBuffer=YES;
+            material.readsFromDepthBuffer=NO;
+        }
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
         if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
         else if(darken)material.blendMode=SCNBlendModeMultiply;
@@ -660,6 +667,7 @@ public:
             cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty();
         }
         SCNGeometry* geometry=nil;
+        SCNMaterial* material=nil;
         NSInteger vertexCount=0;
         if(cacheable){
             auto iterator=geometryCache.find(key);
@@ -740,7 +748,7 @@ public:
             geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
             SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
             [geometry setBoundingBoxMin:&minimum max:&maximum];
-            SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
+            material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
             geometry.materials=@[material];
             // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
             // water pass - already have their colour in the vertex source, and a geometry modifier
@@ -781,6 +789,7 @@ public:
             }
         }
 
+        if(geometry&&!material)material=geometry.materials.firstObject;
         if(caps[GL_LIGHTING])bindLightingUniforms(geometry,modelView);
         // Nodes are pooled and reused so SceneKit keeps the geometry resident. The node is hidden at
         // the start of the frame and shown here; the rendering order still encodes the GL layer band.
@@ -797,6 +806,22 @@ public:
         node.transform=transform;
         node.hidden=NO;
         node.renderingOrder=layerCount*100000+drawSequence++;
+        if(orthographic&&stageDiagnostics&&(diagnosticFrame==30||diagnosticFrame==60)){
+            float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
+            for(int index=0;index<count;index++){
+                CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                Vec4 world=nodeTransform*Vec4{value.position[0],value.position[1],value.position[2],1};
+                minZ=std::min(minZ,world.z);maxZ=std::max(maxZ,world.z);
+                if(world.z<-0.001f){
+                    minX=std::min(minX,world.x);maxX=std::max(maxX,world.x);
+                    minY=std::min(minY,world.y);maxY=std::max(maxY,world.y);
+                }
+            }
+            NSLog(@"MCPE_ORTHO frame=%llu order=%ld verts=%ld geom=%p parent=%d hidden=%d read=%d write=%d twoSided=%d z=[%.3f %.3f] worldX=[%.3f %.3f] worldY=[%.3f %.3f] sceneChildren=%lu",
+                (unsigned long long)diagnosticFrame,(long)(layerCount*100000+drawSequence),(long)vertexCount,(void*)geometry,
+                node.parentNode!=nil?1:0,node.hidden?1:0,material.readsFromDepthBuffer?1:0,material.writesToDepthBuffer?1:0,material.doubleSided?1:0,
+                minZ,maxZ,minX,maxX,minY,maxY,(unsigned long)outerScene.rootNode.childNodes.count);
+        }
         applyFog(outerScene);
         emittedVertices+=(uint64_t)vertexCount;
         if(orthographic)orthographicDraws++;
