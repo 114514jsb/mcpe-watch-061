@@ -544,6 +544,7 @@ public:
         NSInteger vertexCount=(NSInteger)(positions.size()/3);
         emittedVertices+=(uint64_t)vertexCount;
         if(orthographic)orthographicDraws++;
+        if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
         NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
         NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
         NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
@@ -571,7 +572,10 @@ public:
         // but it is unavailable on watchOS; SCNMatrix4 has the same column-major layout.
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
-        [geometry setValue:[NSValue valueWithSCNMatrix4:transform] forKey:@"mcpModelView"];
+        // The lighting needs the real GL model-view, not the rescaled node transform.
+        SCNMatrix4 modelViewMatrix;
+        std::memcpy(&modelViewMatrix,modelView.m,sizeof(modelViewMatrix));
+        [geometry setValue:[NSValue valueWithSCNMatrix4:modelViewMatrix] forKey:@"mcpModelView"];
         [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(globalAmbient.x,globalAmbient.y,globalAmbient.z,globalAmbient.w)] forKey:@"mcpAmbient"];
         const bool light0Enabled=caps[GL_LIGHT0],light1Enabled=caps[GL_LIGHT1];
         for(int index=0;index<2;index++){
@@ -590,6 +594,22 @@ public:
 
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
         node.transform=transform;
+        if(dumpFrames>0){
+            float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f;
+            for(size_t index=0;index+2<positions.size();index+=3){
+                float x=positions[index],y=positions[index+1];
+                minX=std::min(minX,x);maxX=std::max(maxX,x);
+                minY=std::min(minY,y);maxY=std::max(maxY,y);
+            }
+            NSLog(@"MCPE_GPUDUMP frame=%llu layer=%ld order=%ld mode=0x%x vertices=%ld ortho=%d depthWrite=%d depthRead=%d blend=%ld texture=%d posX=[%.3f %.3f] posY=[%.3f %.3f] nodeT=[%.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f | %.4f %.4f %.4f %.4f] lighting=%d",
+                (unsigned long long)diagnosticFrame,(long)layerCount,(long)(layerCount*100000+drawSequence),mode,(long)vertexCount,orthographic?1:0,
+                material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,hasTexture?1:0,
+                minX,maxX,minY,maxY,
+                transform.m[0],transform.m[1],transform.m[2],transform.m[3],
+                transform.m[4],transform.m[5],transform.m[6],transform.m[7],
+                transform.m[8],transform.m[9],transform.m[10],transform.m[11],
+                caps[GL_LIGHTING]?1:0);
+        }
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
         // the depth clears the game issues between passes.
         node.renderingOrder=layerCount*100000+drawSequence++;
