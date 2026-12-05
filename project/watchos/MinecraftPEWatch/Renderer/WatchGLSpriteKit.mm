@@ -605,9 +605,9 @@ public:
                 (unsigned long long)diagnosticFrame,(long)layerCount,(long)(layerCount*100000+drawSequence),mode,(long)vertexCount,orthographic?1:0,
                 material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,hasTexture?1:0,
                 minX,maxX,minY,maxY,
-                transform.m[0],transform.m[1],transform.m[2],transform.m[3],
-                transform.m[4],transform.m[5],transform.m[6],transform.m[7],
-                transform.m[8],transform.m[9],transform.m[10],transform.m[11],
+                nodeTransform.m[0],nodeTransform.m[1],nodeTransform.m[2],nodeTransform.m[3],
+                nodeTransform.m[4],nodeTransform.m[5],nodeTransform.m[6],nodeTransform.m[7],
+                nodeTransform.m[8],nodeTransform.m[9],nodeTransform.m[10],nodeTransform.m[11],
                 caps[GL_LIGHTING]?1:0);
         }
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
