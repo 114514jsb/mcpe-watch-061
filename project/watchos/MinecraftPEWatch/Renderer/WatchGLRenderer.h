@@ -10,6 +10,9 @@ extern "C" {
 int WatchGLCreateContext(int width, int height);
 void WatchGLResize(int width, int height);
 void WatchGLBeginFrame(void);
+// Publishes the frame. Must be called after the last draw and before the scene is read; anything
+// the frame did not draw is hidden there, so the host never presents a partial frame.
+void WatchGLFinishFrame(void);
 // Returns the SceneKit scene built for the current frame, bridged as an unretained Objective-C
 // object. It is handed to a WKInterfaceSCNScene, which is the SceneKit host Apple supports on
 // watchOS; SK3DNode inside a SwiftUI SpriteView never presented geometry on watchOS.

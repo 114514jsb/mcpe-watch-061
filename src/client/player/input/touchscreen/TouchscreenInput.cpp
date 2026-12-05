@@ -125,8 +125,11 @@ void TouchscreenInput_TestFps::onConfigChanged(const Config& c) {
 	*/
 
 	// Code for "D-pad with jump in center"
-	float Bw = w * 0.11f;//0.08f;
-	float Bh = Bw;//0.15f;
+	// 11% of the width was tuned for phones. On a 187 px wide watch screen that is a 20 px button,
+	// which is visible but far too small to hit with a fingertip, so the pad is enlarged to 15.5%.
+	// The rectangles below are also the hit areas, so the touch target grows with the drawing.
+	float Bw = w * 0.155f;
+	float Bh = Bw;
     
     // If too large (like playing on Tablet)
     PixelCalc& pc = _minecraft->pixelCalc;
@@ -137,7 +140,11 @@ void TouchscreenInput_TestFps::onConfigChanged(const Config& c) {
 	float xx;
 	float yy;
 
-	const float BaseY = -8 + h - 3.0f * Bh;
+	// The pad is lifted off the bottom edge by 16% of the height so that the enlarged pad no longer
+	// covers the hotbar: the item slots stay visible and tappable, and the bottom row of the pad is
+	// clear of the screen curve.
+	const float bottomMargin = h * 0.16f;
+	const float BaseY = -bottomMargin + h - 3.0f * Bh;
 	const float BaseX = _options->getBooleanValue(OPTIONS_IS_LEFT_HANDED)? -8 + w - 3 * Bw
 											:	8 + 0;
 	// Setup the bounding rectangle

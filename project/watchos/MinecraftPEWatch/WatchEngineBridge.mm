@@ -124,6 +124,8 @@ struct EngineState {
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu before update screen=%d", (unsigned long long)diagnosticFrame, _engine.app->screen != nullptr);
         WatchGLBeginFrame();
         _engine.app->update();
+        // Hide whatever this frame did not draw before the host can look at the scene.
+        WatchGLFinishFrame();
         WatchGLStage("final");
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started, (unsigned long long)WatchGLInvalidVertexReads());
         SCNScene* scene = (__bridge SCNScene*)WatchGLGetScene();

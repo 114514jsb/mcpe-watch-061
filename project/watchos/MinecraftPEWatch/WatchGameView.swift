@@ -31,27 +31,11 @@ struct WatchGameView: View {
                     }
                 }
                 if controller.inGame {
-                    VStack {
-                        Spacer()
-                        HStack {
-                            WatchControlKey(symbol: "chevron.up", area: "up", controller: controller)
-                                .padding(.leading, 34)
-                            Spacer()
-                        }
-                        HStack(spacing: 0) {
-                            WatchControlKey(symbol: "chevron.left", area: "left", controller: controller)
-                            WatchControlKey(symbol: "arrow.up.circle", area: "jump", controller: controller)
-                            WatchControlKey(symbol: "chevron.right", area: "right", controller: controller)
-                            Spacer()
-                        }
-                        HStack {
-                            WatchControlKey(symbol: "chevron.down", area: "down", controller: controller)
-                                .padding(.leading, 34)
-                            Spacer()
-                        }
-                    }
-                    .padding(.leading, 4)
-                    .padding(.bottom, 32)
+                    // No SwiftUI control pad here on purpose. The game already draws its own
+                    // touch D-pad into the HUD, and touches land on it directly through the drag
+                    // gesture above. The old overlay added a second, translucent D-pad on top of the
+                    // real one: it hid the game's buttons and its synthesised mouse clicks were not
+                    // the touches the game's input expects, so it did nothing at all.
                 }
             }
             .focusable()
@@ -78,37 +62,6 @@ struct WatchGameView: View {
         } message: {
             Text(controller.errorText ?? "")
         }
-    }
-}
-
-private struct WatchControlKey: View {
-    let symbol: String
-    let area: String
-    let controller: WatchGameController
-    @State private var pressed = false
-
-    var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 17, weight: .bold))
-            .frame(width: 34, height: 34)
-            .background(pressed ? Color.white.opacity(0.42) : Color.black.opacity(0.3))
-            .foregroundColor(.white)
-            .clipShape(RoundedRectangle(cornerRadius: 7))
-            .contentShape(Rectangle())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !pressed {
-                            pressed = true
-                            controller.control(area, pressed: true)
-                        }
-                    }
-                    .onEnded { _ in
-                        pressed = false
-                        controller.control(area, pressed: false)
-                    }
-            )
-            .opacity(0.72)
     }
 }
 

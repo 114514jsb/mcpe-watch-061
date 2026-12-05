@@ -73,12 +73,24 @@ struct TextureState{
     // Bumped whenever the pixels are uploaded, so a cached geometry never keeps an old texture.
     uint64_t version=0;
     GLint minFilter=GL_NEAREST,magFilter=GL_NEAREST,wrapS=GL_REPEAT,wrapT=GL_REPEAT;
+    // glAlphaFunc(GL_GREATER, ref) is reproduced by baking the test into a copy of the texture
+    // instead of running a fragment shader: every texel at or below the reference becomes fully
+    // transparent, every texel above it fully opaque. A binary alpha keeps the silhouette sharp and
+    // makes the black RGB that sprite atlases store in their transparent texels invisible.
+    SKTexture* cutout=nil;
+    uint64_t cutoutVersion=0;
+    float cutoutReference=-1;
 };
 struct BufferState{
     std::vector<uint8_t> bytes;
     // Bumped on every upload. A cached draw keyed on this generation is rebuilt when the VBO changes.
     uint64_t generation=0;
     uint64_t lastUploadFrame=0;
+    // A stream buffer can be re-uploaded with identical data every frame. Hashing the new bytes and
+    // only bumping the generation when they really changed turns those frames into cache hits.
+    // The hash is computed once per upload, not per draw, which is what used to cost ~35 ms a frame.
+    uint64_t contentHash=0;
+    bool dirty=false;
 };
 // Identity of one GL draw: everything that decides the vertex data SceneKit must hold. Two draws
 // with an equal key can share one SCNGeometry, which is the whole point of the cache below.
@@ -141,6 +153,13 @@ public:
     uint64_t darkenTextureKey=0;
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
+    // The clear colour the scene background currently shows, so it is only touched when it changes.
+    Vec4 appliedClearColor{-1,-1,-1,-1};
+    bool clearColorApplied=false;
+    Vec4 appliedFogColor{-1,-1,-1,-1};
+    float appliedFogStart=-1,appliedFogEnd=-1;
+    GLenum appliedFogMode=0;
+    bool fogApplied=false;
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
     GLenum fogMode=GL_EXP;
     LightState lights[2];
@@ -197,6 +216,43 @@ public:
         if(space)CGColorSpaceRelease(space);
         return result;
     }
+    // Content stamp of a vertex buffer. The bytes are hashed once per upload; a re-upload that
+    // carries the same data keeps the previous generation, so the geometry cache still hits.
+    // Large buffers are the chunk VBOs, which only change when a chunk is rebuilt: hashing several
+    // megabytes every frame would cost more than the rebuild it saves.
+    uint64_t bufferStamp(BufferState& buffer){
+        if(!buffer.dirty)return buffer.generation;
+        buffer.dirty=false;
+        if(buffer.bytes.size()>((size_t)1<<19)){buffer.generation++;return buffer.generation;}
+        uint64_t hash=1469598103934665603ull;
+        const uint8_t* bytes=buffer.bytes.data();
+        size_t size=buffer.bytes.size(),index=0;
+        for(;index+8<=size;index+=8){
+            uint64_t word;
+            std::memcpy(&word,bytes+index,8);
+            hash=(hash^word)*1099511628211ull;
+        }
+        for(;index<size;index++)hash=(hash^bytes[index])*1099511628211ull;
+        if(hash!=buffer.contentHash||buffer.generation==0){buffer.contentHash=hash;buffer.generation++;}
+        return buffer.generation;
+    }
+    SKTexture* cutoutTexture(TextureState& texture,float reference){
+        if(texture.cutout&&texture.cutoutVersion==texture.version&&texture.cutoutReference==reference)return texture.cutout;
+        if(texture.width<=0||texture.height<=0||texture.pixels.empty())return texture.texture;
+        const uint8_t threshold=(uint8_t)std::max(0.0f,std::min(255.0f,reference*255.0f));
+        std::vector<uint8_t> binary(texture.pixels.size(),0);
+        for(size_t index=0;index+3<texture.pixels.size();index+=4){
+            if(texture.pixels[index+3]<=threshold)continue;
+            binary[index]=texture.pixels[index];
+            binary[index+1]=texture.pixels[index+1];
+            binary[index+2]=texture.pixels[index+2];
+            binary[index+3]=255;
+        }
+        texture.cutout=makeTexture(texture.width,texture.height,binary);
+        texture.cutoutVersion=texture.version;
+        texture.cutoutReference=reference;
+        return texture.cutout?texture.cutout:texture.texture;
+    }
     // The SCNScene is created once and kept for the lifetime of the context, so the host
     // (WKInterfaceSCNScene) always holds the same instance and only its contents change.
     void beginFrame(){
@@ -222,8 +278,12 @@ public:
         outerScene.fogEndDistance=1.0e9;
         outerScene.fogDensityExponent=1;
         frameStamp++;
+        // The node cursor restarts, but nothing is hidden here: last frame's nodes stay on screen and
+        // are overwritten one by one as the new frame is built. Hiding the whole pool first left the
+        // scene empty for the ~30 ms a frame takes to build, and the host renders at 30 fps in the
+        // meantime - that is what looked like constant flashing. Surplus nodes are hidden in
+        // finishFrame(), once the frame is complete.
         nodeCursor=0;
-        for(SCNNode* node:nodePool)node.hidden=YES;
         if(geometryCache.size()>512){
             for(auto iterator=geometryCache.begin();iterator!=geometryCache.end();){
                 if(iterator->second.lastFrame+6<frameStamp)iterator=geometryCache.erase(iterator);
@@ -253,14 +313,29 @@ public:
     void ensureLayer(){if(!outerScene)beginFrame();}
     void clear(GLbitfield mask){
         if(mask&GL_COLOR_BUFFER_BIT){
-            // A colour clear starts a new pass, so every node from the previous pass is hidden and
-            // the band/order counters restart. The nodes themselves stay for reuse.
-            for(SCNNode* node:nodePool)node.hidden=YES;
+            // A colour clear starts a new pass, so the band/order counters restart. The nodes stay
+            // visible and are reused, which keeps the host from ever presenting a half-built frame.
             nodeCursor=0;
             releaseLayers();
-            outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
+            // The background is the GL clear colour, taken at clear time rather than at frame start:
+            // reading it at frame start used the previous frame's colour and flashed the old
+            // background for one frame on every screen change.
+            if(!clearColorApplied||std::memcmp(&appliedClearColor,&clearColorValue,sizeof(Vec4))!=0){
+                appliedClearColor=clearColorValue;
+                clearColorApplied=true;
+                outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
+            }
         }
         if(mask&GL_DEPTH_BUFFER_BIT)newLayer();
+    }
+
+    // Called once the frame is fully built: whatever the frame did not draw is hidden, so geometry
+    // from an earlier frame can never linger on screen.
+    void finishFrame(){
+        for(size_t index=nodeCursor;index<nodePool.size();index++){
+            SCNNode* node=nodePool[index];
+            if(!node.hidden)node.hidden=YES;
+        }
     }
 
     // Projects a view-space point into the camera's own view space, so a native SceneKit camera
@@ -353,6 +428,12 @@ public:
     // Not const: caps[] uses operator[], which would insert into the map.
     void applyFog(SCNScene* scene){
         if(!caps[GL_FOG])return;
+        // The world sets the same fog on every draw of every frame. Pushing it into the scene again
+        // makes SceneKit rebuild the shading state, so only a real change is sent.
+        if(fogApplied&&fogMode==appliedFogMode&&std::memcmp(&fogColor,&appliedFogColor,sizeof(Vec4))==0
+            &&fogStart==appliedFogStart&&fogEnd==appliedFogEnd)return;
+        fogApplied=true;appliedFogMode=fogMode;appliedFogColor=fogColor;
+        appliedFogStart=fogStart;appliedFogEnd=fogEnd;
         scene.fogColor=[SKColor colorWithRed:fogColor.x green:fogColor.y blue:fogColor.z alpha:fogColor.w];
         if(fogMode==GL_LINEAR){
             // SceneKit linear fog matches glFogf(GL_FOG_START/GL_FOG_END) directly.
@@ -395,7 +476,7 @@ public:
         return darkenTexture;
     }
 
-    SCNMaterial* makeMaterial(bool hasTexture,const TextureState* texture,bool orthographic,bool darken){
+    SCNMaterial* makeMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken){
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
         material.lightingModelName=SCNLightingModelConstant;
@@ -442,19 +523,16 @@ public:
         if(colorMask[3])mask|=SCNColorMaskAlpha;
         material.colorBufferWriteMask=mask;
         // The game only calls glAlphaFunc(GL_GREATER, 0.1), which means cut-out textures such as
-        // leaves, glass and plants. Discarding those texels needs a fragment shader, and a shader
-        // modifier is the only custom shader entry point watchOS exposes. Depth is written as
-        // usual, so cut-out geometry sorts correctly against everything behind it.
+        // leaves, glass and plants. SceneKit's fragment modifier cannot see the sampled texel, so
+        // testing _surface.diffuse.a there never discarded anything and every cut-out sprite drew the
+        // black RGB that the atlases store in their transparent texels - the black outline around
+        // leaves, plants and glass. The test is baked into the texture instead: clear pixels are
+        // dropped, kept pixels are made fully opaque. That needs no shader at all, so the draw also
+        // takes the fast path through SceneKit.
         bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
-        if(cutout){
-            if(alphaTestMode==1){
-                NSString* modifier=[NSString stringWithFormat:@"if (_surface.diffuse.a < %.4f) discard_fragment();",alphaRef];
-                material.shaderModifiers=@{SCNShaderModifierEntryPointFragment:modifier};
-            }else{
-                // Fallback when the modifier cannot be used: blend the cut-out texels away. Depth
-                // is still written, so what is behind a cut-out texel is hidden instead of shown.
-                material.blendMode=SCNBlendModeAlpha;
-            }
+        if(cutout&&texture){
+            SKTexture* masked=cutoutTexture(*texture,alphaRef);
+            if(masked)material.diffuse.contents=masked;
         }
         return material;
     }
@@ -593,36 +671,24 @@ public:
         // instead of re-reading and re-packing every vertex on every frame.
         DrawKey key{};
         key.mode=mode;key.first=first;key.count=count;
-        // Hash the bytes a draw actually reads, so identical data still hits the cache even when the
-        // game re-uploads a stream buffer every frame. Only buffer-backed draws are cached.
+        // A buffer's content stamp identifies the bytes a draw reads. It used to hash the bytes this
+        // draw reads on every frame - four attribute passes over the whole vertex data, ~17 MB per
+        // frame and about 35 ms of the frame time. The same work is now done once per upload instead.
         bool bufferBacked=vertex.buffer!=0
             &&(!texCoord.enabled||texCoord.buffer!=0)
             &&(!color.enabled||color.buffer!=0)
             &&(!caps[GL_LIGHTING]||!normal.enabled||normal.buffer!=0);
-        auto hashAttribute=[&](const PointerState& state,GLint components)->uint64_t{
+        auto stampAttribute=[&](const PointerState& state)->uint64_t{
             auto iterator=buffers.find(state.buffer);
-            if(iterator==buffers.end())return 0;
-            const std::vector<uint8_t>& bytes=iterator->second.bytes;
-            size_t stride=(size_t)state.stride;
-            if(!stride){
-                size_t element=(state.type==GL_UNSIGNED_BYTE?1:4);
-                stride=(size_t)components*element;
-            }
-            size_t offset=(size_t)(intptr_t)state.pointer+(size_t)first*stride;
-            if(count<=0||offset>bytes.size())return 0;
-            size_t length=std::min((size_t)count*stride,bytes.size()-offset);
-            uint64_t hash=1469598103934665603ull;
-            for(size_t index=0;index<length;index++){hash^=bytes[offset+index];hash*=1099511628211ull;}
-            return hash;
+            return iterator==buffers.end()?0ull:bufferStamp(iterator->second);
         };
-        const uint64_t vertexHash=bufferBacked?hashAttribute(vertex,3):0;
         auto identify=[&](int slot,const PointerState& state,GLint components){
             key.attributes[slot].buffer=state.buffer;
             key.attributes[slot].pointer=state.pointer;
             key.attributes[slot].stride=state.stride;
             key.attributes[slot].type=state.type;
             key.attributes[slot].size=components;
-            key.attributes[slot].generation=(!bufferBacked)?0:(state.buffer==vertex.buffer?vertexHash:hashAttribute(state,components));
+            key.attributes[slot].generation=bufferBacked?stampAttribute(state):0;
         };
         identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
         std::memcpy(key.color,&currentColor,sizeof(key.color));
@@ -681,7 +747,9 @@ public:
                 material=iterator->second.material;
                 vertexCount=iterator->second.vertexCount;
                 if(iterator->second.textureVersion!=currentTextureVersion&&material){
-                    material.diffuse.contents=(hasTexture?textureIterator->second.texture:[SKColor whiteColor]);
+                    // An animated atlas changes every frame; its geometry is reused and only the
+                    // texture on the material is swapped.
+                    material.diffuse.contents=(hasTexture?(cutout?cutoutTexture(textureIterator->second,alphaRef):textureIterator->second.texture):[SKColor whiteColor]);
                     iterator->second.textureVersion=currentTextureVersion;
                 }
                 iterator->second.lastFrame=frameStamp;
@@ -822,10 +890,14 @@ public:
             nodePool.push_back(node);
         }
         nodeCursor++;
-        node.geometry=geometry;
-        node.transform=transform;
-        node.hidden=NO;
-        node.renderingOrder=layerCount*100000+drawSequence++;
+        // Every assignment makes SceneKit rebuild part of its render list, and most frames reuse the
+        // same node with the same geometry. Only real changes are pushed through.
+        if(node.geometry!=geometry)node.geometry=geometry;
+        SCNMatrix4 currentTransform=node.transform;
+        if(std::memcmp(&currentTransform,&transform,sizeof(transform))!=0)node.transform=transform;
+        if(node.hidden)node.hidden=NO;
+        NSInteger order=layerCount*100000+drawSequence++;
+        if(node.renderingOrder!=order)node.renderingOrder=order;
         if(orthographic&&stageDiagnostics&&!orthoLogged){
             orthoLogged=true;
             float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
@@ -1082,6 +1154,7 @@ public:
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
         texture.texture=makeTexture(texture.width,texture.height,texture.pixels);
         texture.version++;
+        texture.cutout=nil;texture.cutoutVersion=0;texture.cutoutReference=-1;
         darkenTexture=nil;darkenTextureKey=0;
         uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;
     }
@@ -1136,6 +1209,9 @@ extern "C" {
 int WatchGLCreateContext(int w,int h){if(g){delete g;g=nullptr;}g=new Context();if(!g->initialize(w,h)){delete g;g=nullptr;return 0;}return 1;}
 void WatchGLResize(int w,int h){if(g)g->resize(w,h);}
 void WatchGLBeginFrame(void){if(g)g->beginFrame();}
+// Publish the frame: everything the frame did not draw is hidden here, so the scene the host shows
+// is always one complete frame and never an empty or half-built one.
+void WatchGLFinishFrame(void){if(g)g->finishFrame();}
 int WatchGLEndFrame(uint8_t* pixels,int byteCount){if(!g||!pixels||byteCount<g->width*g->height*4)return 0;std::memset(pixels,0,g->width*g->height*4);for(int index=3;index<g->width*g->height*4;index+=4)pixels[index]=255;return 1;}
 void* WatchGLGetScene(void){return g?(__bridge void*)g->outerScene:nullptr;}
 void* WatchGLGetCamera(void){return g?(__bridge void*)g->cameraNode:nullptr;}
@@ -1152,8 +1228,8 @@ void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(fu
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
 void glBlendFunc(GLenum source,GLenum destination){if(record([=]{glBlendFunc(source,destination);}))return;if(g){g->blendSrc=source;g->blendDst=destination;}}
-void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);buffer.generation++;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
-void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];auto& bytes=buffer.bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;return;}if(data)std::memcpy(bytes.data()+offset,data,size);buffer.generation++;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
+void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);buffer.dirty=true;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
+void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];auto& bytes=buffer.bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;return;}if(data)std::memcpy(bytes.data()+offset,data,size);buffer.dirty=true;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
 void glCallList(GLuint id){if(record([=]{glCallList(id);}))return;replay(id);}
 void glCallLists(GLsizei count,GLenum type,const GLvoid* pointer){std::vector<GLuint> ids;for(int index=0;index<count;index++){if(type==GL_UNSIGNED_INT)ids.push_back(((const GLuint*)pointer)[index]);else if(type==GL_UNSIGNED_BYTE)ids.push_back(((const GLubyte*)pointer)[index]);else if(type==GL_INT)ids.push_back(((const GLint*)pointer)[index]);}if(record([ids]{for(GLuint id:ids)replay(id);}))return;for(GLuint id:ids)replay(id);}
 void glClear(GLbitfield mask){if(record([=]{glClear(mask);}))return;if(g)g->clear(mask);}
