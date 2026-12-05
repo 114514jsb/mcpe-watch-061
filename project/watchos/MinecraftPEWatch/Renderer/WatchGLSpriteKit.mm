@@ -53,6 +53,11 @@ static Vec4 normalized3(Vec4 value){float length=std::sqrt(value.x*value.x+value
 static Vec4 operator+(const Vec4& a,const Vec4& b){return{a.x+b.x,a.y+b.y,a.z+b.z,a.w+b.w};}
 static Vec4 operator*(const Vec4& a,const Vec4& b){return{a.x*b.x,a.y*b.y,a.z*b.z,a.w*b.w};}
 static Vec4 operator*(const Vec4& a,float b){return{a.x*b,a.y*b,a.z*b,a.w*b};}
+// Colour space note: GL fixed function worked in the same encoded space the game picked its colours
+// in, and SceneKit here hands texture and vertex colours through without a colour-managed
+// conversion (measured against the software rasteriser the sky, the terrain and the atlas all land
+// on the same numbers). No sRGB decode is applied for that reason: the remaining colour differences
+// in the frame come from blending and fog, not from colour management.
 
 struct PointerState{GLint size=3;GLenum type=GL_FLOAT;GLsizei stride=0;const void* pointer=nullptr;GLuint buffer=0;bool enabled=false;};
 // An attribute resolved once per draw, so the per-vertex path does no map lookups.
@@ -89,6 +94,13 @@ struct TextureState{
     // a dozen times per frame, often for tiles nothing draws that frame, so the 256x256 CGImage is
     // built on first use instead of on every upload.
     bool dirty=false;
+    // glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR) means "2 * source * destination": the block being hit
+    // and the PE block highlight both rely on it. SceneKit only offers a plain multiply, so the
+    // factor of two (and the glColor that goes with it) is baked into a copy of the texture. One
+    // cached copy per texture is enough - both call sites use a constant colour.
+    SKTexture* overlay=nil;
+    uint64_t overlayKey=0;
+    uint32_t overlaySignature=0;
 };
 struct BufferState{
     std::vector<uint8_t> bytes;
@@ -191,12 +203,24 @@ public:
     // keys the packed geometry on the VBO identity and its upload generation, so a static chunk is
     // packed once and afterwards only its node transform changes.
     uint64_t frameStamp=0;
-    struct CachedGeometry{SCNGeometry* geometry=nil;SCNMaterial* material=nil;NSInteger vertexCount=0;uint64_t lastFrame=0;uint64_t textureVersion=0;};
+    struct CachedGeometry{SCNGeometry* geometry=nil;SCNMaterial* material=nil;NSInteger vertexCount=0;uint64_t lastFrame=0;uint64_t textureVersion=0;
+        // Set when the material draws a multiply overlay instead of the plain texture, so a texture
+        // refresh rebuilds the overlay rather than the sprite.
+        bool overlay=false;
+        // The lighting uniforms and the fog uniforms are only pushed when they really change. Doing
+        // it on every draw meant a dozen key-value-coded sets per draw, fifty draws a frame.
+        uint64_t lightSignature=~0ull;
+        float lightMatrix[16]{};
+        // 0 means "not bound yet", ~0ull means "bound as fog off".
+    uint64_t fogSignature=0;
+    };
     std::unordered_map<DrawKey,CachedGeometry,DrawKeyHash> geometryCache;
     // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
     // host only has to re-render it. A node is hidden at the start of a frame and shown when drawn.
     std::vector<SCNNode*> nodePool;
     size_t nodeCursor=0;
+    // One SCNTransaction per frame, so the host never renders a half-updated scene.
+    bool transactionOpen=false;
 
     bool initialize(int w,int h){
         width=w;height=h;
@@ -231,7 +255,56 @@ public:
         if(rebuilt)texture.texture=rebuilt;
         texture.dirty=false;
     }
-    // Content stamp of a vertex buffer. The bytes are hashed once per upload; a re-upload that
+    // A block face spans a whole 16x16 tile of the atlas, so its outermost sample lands exactly on
+    // the tile border and the point sampler rounds it into the next tile - and the atlas stores its
+    // unused texels as transparent black. That is the one pixel dark frame around every sand block,
+    // and the mip chain spreads the same black further at distance. The colour of every transparent
+    // texel is therefore filled in from its opaque neighbours (alpha untouched, so cut-out still
+    // drops it): whatever a neighbouring tile bleeds in is a block colour now, not black.
+    // Runs once per full upload, ~65k texels, and never on the per-frame path.
+    void bleedTransparentTexels(TextureState& texture){
+        const int w=texture.width,h=texture.height;
+        std::vector<uint8_t>& pixels=texture.pixels;
+        if(w<=0||h<=0||pixels.size()<(size_t)w*h*4)return;
+        bool transparent=false;
+        for(size_t index=3;index<pixels.size();index+=4)if(!pixels[index]){transparent=true;break;}
+        // Mean colour of the opaque texels, logged once per upload: it says at a glance whether a
+        // texture that should arrive white (the cloud sheet) really did.
+        auto logMean=[&](int filled){
+            if(!stageDiagnostics)return;
+            double red=0,green=0,blue=0;size_t opaque=0;
+            for(size_t index=0;index+3<pixels.size();index+=4)if(pixels[index+3]){red+=pixels[index];green+=pixels[index+1];blue+=pixels[index+2];opaque++;}
+            NSLog(@"MCPE_BLEED texture=%dx%d filled=%d opaque=%lu mean=[%.0f %.0f %.0f]",w,h,filled,(unsigned long)opaque,
+                  opaque?red/opaque:0,opaque?green/opaque:0,opaque?blue/opaque:0);
+        };
+        if(!transparent){logMean(0);return;}
+        std::vector<uint8_t> source=pixels;
+        const int ox[4]={-1,1,0,0},oy[4]={0,0,-1,1};
+        int filled=0;
+        // Two passes reach two texels deep, which covers the filter footprint of one block face.
+        for(int pass=0;pass<2;pass++){
+            for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+                const size_t index=((size_t)y*w+x)*4;
+                if(pixels[index+3])continue;
+                int red=0,green=0,blue=0,count=0;
+                for(int neighbour=0;neighbour<4;neighbour++){
+                    const int nx=x+ox[neighbour],ny=y+oy[neighbour];
+                    if(nx<0||ny<0||nx>=w||ny>=h)continue;
+                    const size_t other=((size_t)ny*w+nx)*4;
+                    if(!source[other+3])continue;
+                    red+=source[other];green+=source[other+1];blue+=source[other+2];count++;
+                }
+                if(!count)continue;
+                pixels[index]=(uint8_t)(red/count);
+                pixels[index+1]=(uint8_t)(green/count);
+                pixels[index+2]=(uint8_t)(blue/count);
+                if(pass==1)filled++;
+            }
+            source=pixels;
+        }
+        logMean(filled);
+    }
+    // Content stamp of a vertex buffer.
     // carries the same data keeps the previous generation, so the geometry cache still hits.
     // Large buffers are the chunk VBOs, which only change when a chunk is rebuilt: hashing several
     // megabytes every frame would cost more than the rebuild it saves.
@@ -300,6 +373,34 @@ public:
         texture.cutoutReference=reference;
         return texture.cutout?texture.cutout:texture.texture;
     }
+    // GL blends GL_DST_COLOR * GL_SRC_COLOR as "2 * source * destination". SceneKit only has a plain
+    // multiply, so the factor of two, the glColor and the alpha test are all folded into a copy of
+    // the texture and the draw is multiplied with it. Everything the alpha test would have discarded
+    // becomes neutral white, so a discarded texel multiplies the destination by one and changes
+    // nothing - that is the multiply-pipeline equivalent of a discard.
+    SKTexture* overlayTexture(TextureState& texture,float scale,bool masked,float reference){
+        // Keyed on the alpha stamp rather than the texture version: the destroy-stage tiles that use
+        // this are static, and an animated atlas bumps its version twelve times a frame, which would
+        // rebuild this 256x256 copy on every frame the player is holding a block.
+        uint64_t key=(uint64_t)texture.alphaSignature<<17^(uint64_t)(scale*512.0f)<<3^(masked?1ull:0ull);
+        if(texture.overlay&&texture.overlayKey==key)return texture.overlay;
+        int w=texture.width,h=texture.height;
+        if(w<=0||h<=0||texture.pixels.size()<(size_t)w*h*4)return nil;
+        const uint8_t threshold=(uint8_t)std::max(0.0f,std::min(255.0f,reference*255.0f));
+        std::vector<uint8_t> scaled(texture.pixels.size(),255);
+        for(size_t index=0;index+3<texture.pixels.size();index+=4){
+            if(masked&&texture.pixels[index+3]<=threshold)continue;
+            for(int channel=0;channel<3;channel++){
+                float value=texture.pixels[index+channel]/255.0f*scale*255.0f;
+                scaled[index+channel]=(uint8_t)std::max(0.0f,std::min(255.0f,value));
+            }
+            scaled[index+3]=255;
+        }
+        texture.overlay=makeTexture(w,h,scaled);
+        texture.overlayKey=key;
+        texture.overlaySignature=texture.alphaSignature;
+        return texture.overlay?texture.overlay:texture.texture;
+    }
     // The SCNScene is created once and kept for the lifetime of the context, so the host
     // (WKInterfaceSCNScene) always holds the same instance and only its contents change.
     void beginFrame(){
@@ -317,6 +418,15 @@ public:
             cameraNode.camera=camera;
             cameraNode.position=SCNVector3Make(0,0,0);
             [outerScene.rootNode addChildNode:cameraNode];
+        }
+        // SceneKit draws on its own thread at 30 Hz while the frame below is being rewritten node by
+        // node. Without a transaction it can catch that half-updated scene - new geometry next to
+        // stale transforms - and presents it, which is the flicker. One transaction per frame makes
+        // the host see either the previous frame or the finished one, never the middle.
+        if(!transactionOpen){
+            [SCNTransaction begin];
+            [SCNTransaction setDisableActions:YES];
+            transactionOpen=true;
         }
         outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         // Start every frame without fog; a fogged draw re-enables it below. A far end distance is
@@ -382,6 +492,10 @@ public:
         for(size_t index=nodeCursor;index<nodePool.size();index++){
             SCNNode* node=nodePool[index];
             if(!node.hidden)node.hidden=YES;
+        }
+        if(transactionOpen){
+            [SCNTransaction commit];
+            transactionOpen=false;
         }
     }
 
@@ -468,31 +582,48 @@ public:
         return result;
     }
 
-    // Fog is applied after the texture multiply, so it cannot be folded into the vertex colour.
-    // SceneKit's built-in fog is used instead and driven from the GL fog state. A draw with fog
-    // disabled leaves the scene's fog alone: the 2D layers and the hand are drawn after the world
-    // and would otherwise wipe the fog that the world just set.
-    // Not const: caps[] uses operator[], which would insert into the map.
-    void applyFog(SCNScene* scene){
-        if(!caps[GL_FOG])return;
-        // The world sets the same fog on every draw of every frame. Pushing it into the scene again
-        // makes SceneKit rebuild the shading state, so only a real change is sent.
-        if(fogApplied&&fogMode==appliedFogMode&&std::memcmp(&fogColor,&appliedFogColor,sizeof(Vec4))==0
-            &&fogStart==appliedFogStart&&fogEnd==appliedFogEnd)return;
-        fogApplied=true;appliedFogMode=fogMode;appliedFogColor=fogColor;
-        appliedFogStart=fogStart;appliedFogEnd=fogEnd;
-        scene.fogColor=[SKColor colorWithRed:fogColor.x green:fogColor.y blue:fogColor.z alpha:fogColor.w];
+    // Fog is applied after the texture multiply, so it cannot be folded into the vertex colour the
+    // game uploaded - but it can be folded into the colour this renderer builds. SCNScene's own fog
+    // is NOT used: it is scene wide, so the last draw to touch it decided the fog of every node in
+    // the frame. That is why the cloud layer (drawn with its own, much further fog range) came out
+    // tinted by the terrain fog instead of staying white. Here each draw keeps its own start, end,
+    // density and colour, evaluated per vertex on the way into the geometry.
+    bool fogEnabled()const{
+        auto iterator=caps.find(GL_FOG);
+        return iterator!=caps.end()&&iterator->second;
+    }
+    // Same arithmetic as the shader version below, used by the CPU vertex path.
+    float fogFactor(float depth)const{
         if(fogMode==GL_LINEAR){
-            // SceneKit linear fog matches glFogf(GL_FOG_START/GL_FOG_END) directly.
-            scene.fogStartDistance=fogStart;
-            scene.fogEndDistance=fogEnd;
-            scene.fogDensityExponent=1;
-        }else{
-            // GL_EXP / GL_EXP2 use density; SceneKit models this with an exponent on the distance.
-            scene.fogStartDistance=0;
-            scene.fogEndDistance=0;
-            scene.fogDensityExponent=fogMode==GL_EXP2?2:1;
+            if(fogEnd<=fogStart)return depth>=fogEnd?1.0f:0.0f;
+            return clampf((depth-fogStart)/(fogEnd-fogStart),0.0f,1.0f);
         }
+        const float distance=fogMode==GL_EXP2?depth*depth:depth;
+        return clampf(1.0f-std::exp(-fogDensity*distance),0.0f,1.0f);
+    }
+    void bindFogUniforms(SCNGeometry* geometry){
+        [geometry setValue:@(fogMode==GL_LINEAR?1.0f:(fogMode==GL_EXP2?3.0f:2.0f)) forKey:@"mcpFogMode"];
+        [geometry setValue:@(fogStart) forKey:@"mcpFogStart"];
+        [geometry setValue:@(fogEnd) forKey:@"mcpFogEnd"];
+        [geometry setValue:@(fogDensity) forKey:@"mcpFogDensity"];
+        [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(fogColor.x,fogColor.y,fogColor.z,1)] forKey:@"mcpFogColor"];
+    }
+    // The fog values only change when the game changes them, which is a few times a second at most.
+    // Packing them into one comparable number keeps the key-value-coded upload off the hot path.
+    // The colour is compared at 1/16 steps: the fog brightness is interpolated every frame and a
+    // one-unit drift is invisible, but it would otherwise rebuild the world on every frame.
+    uint64_t fogSignature()const{
+        auto iterator=caps.find(GL_FOG);
+        if(iterator==caps.end()||!iterator->second)return ~0ull;
+        auto quantize=[](float value,float scale)->uint64_t{
+            int step=(int)(value*scale);
+            if(step<0)return 0;
+            return step>1023?1023:(uint64_t)step;
+        };
+        const uint64_t mode=fogMode==GL_LINEAR?1ull:(fogMode==GL_EXP2?3ull:2ull);
+        const uint64_t start=quantize(fogStart,4.0f),end=quantize(fogEnd,4.0f),density=quantize(fogDensity,500.0f);
+        const uint64_t red=quantize(fogColor.x,16.0f),green=quantize(fogColor.y,16.0f),blue=quantize(fogColor.z,16.0f);
+        return mode|(start<<2)|(end<<12)|(density<<22)^(red<<32)^(green<<42)^(blue<<52);
     }
 
     SCNGeometrySource* geometrySource(NSData* data,SCNGeometrySourceSemantic semantic,NSInteger count,NSInteger components){
@@ -527,16 +658,41 @@ public:
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
         material.lightingModelName=SCNLightingModelConstant;
+        // "2 * source * destination" - see overlayTexture(). The colour that goes with the blend is
+        // baked into the overlay, so the vertex colour must not be applied a second time.
+        const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
         if(darken&&hasTexture&&texture){
             SKTexture* multiplier=makeDarkenTexture(*texture);
             material.diffuse.contents=multiplier?multiplier:whiteTexture;
+        }else if(overlay&&hasTexture&&texture){
+            SKTexture* multiplied=overlayTexture(*texture,2.0f*clampf(currentColor.x,0,1),caps[GL_ALPHA_TEST],alphaRef);
+            material.diffuse.contents=multiplied?multiplied:whiteTexture;
+        }else if(overlay){
+            // An untextured "2 * source * destination" overlay - the block selection highlight is
+            // exactly this: glDisable(GL_TEXTURE_2D), colour 0.65, blend (DST_COLOR, SRC_COLOR).
+            // There is no texel to fold the factor into, so the multiplier is the colour itself.
+            // Mapping it onto alpha blending instead painted a 65% grey sheet over the block, which
+            // is the "the selected block turns grey" report.
+            material.diffuse.contents=[SKColor colorWithRed:clampf(2.0f*currentColor.x,0,1)
+                                                      green:clampf(2.0f*currentColor.y,0,1)
+                                                       blue:clampf(2.0f*currentColor.z,0,1)
+                                                      alpha:1];
         }else{
             material.diffuse.contents=hasTexture?texture->texture:whiteTexture;
         }
         if(hasTexture){
             BOOL linear=texture->magFilter==GL_LINEAR;
             material.diffuse.magnificationFilter=linear?SCNFilterModeLinear:SCNFilterModeNearest;
-            material.diffuse.minificationFilter=texture->minFilter==GL_LINEAR?SCNFilterModeLinear:SCNFilterModeNearest;
+            // The world is drawn at 374x446 device pixels but the terrain atlas is 256x256 of 16x16
+            // tiles, so a distant block face covers less than one texel: point sampling turns that
+            // into the shimmering moire pattern that shows up whenever the frame rate drops. A mip
+            // chain removes it. Only textures that are large and power of two get one; the 1x1 and
+            // odd sized helpers have nothing to gain.
+            const int textureWidth=texture->width,textureHeight=texture->height;
+            const bool powerOfTwo=textureWidth>=64&&textureHeight>=64
+                &&(textureWidth&(textureWidth-1))==0&&(textureHeight&(textureHeight-1))==0;
+            material.diffuse.minificationFilter=(texture->minFilter==GL_LINEAR||powerOfTwo)?SCNFilterModeLinear:SCNFilterModeNearest;
+            material.diffuse.mipFilter=powerOfTwo?SCNFilterModeLinear:SCNFilterModeNone;
             material.diffuse.wrapS=texture->wrapS==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
             material.diffuse.wrapT=texture->wrapT==GL_CLAMP_TO_EDGE?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
@@ -558,7 +714,8 @@ public:
             material.readsFromDepthBuffer=NO;
         }
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
-        if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
+        if(overlay)material.blendMode=SCNBlendModeMultiply;
+        else if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
         else if(darken)material.blendMode=SCNBlendModeMultiply;
         else if(blendDst==GL_ONE)material.blendMode=SCNBlendModeAdd;
         else if(blendDst==GL_ZERO&&blendSrc==GL_DST_COLOR)material.blendMode=SCNBlendModeMultiply;
@@ -576,7 +733,7 @@ public:
         // leaves, plants and glass. The test is baked into the texture instead: clear pixels are
         // dropped, kept pixels are made fully opaque. That needs no shader at all, so the draw also
         // takes the fast path through SceneKit.
-        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
+        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay;
         if(cutout&&texture){
             SKTexture* masked=cutoutTexture(*texture,alphaRef);
             if(masked)material.diffuse.contents=masked;
@@ -648,6 +805,13 @@ public:
     // OpenGL ES 1 fixed-function lighting, evaluated per vertex on the GPU. This is the Metal
     // Shading Language equivalent of litColor(): the model-view matrix and both lights arrive as
     // custom uniforms, and the result replaces the vertex colour.
+    //
+    // Fog rides along in the same modifier. SCNScene's own fog is scene wide, so putting it there
+    // meant the last draw of the frame decided the fog of every node: the cloud layer, drawn with a
+    // much further fog range than the terrain, came out tinted by the terrain fog instead of staying
+    // white, and the sky lost its gradient. Here each draw evaluates its own fog, per vertex, with
+    // the camera of this frame - so it stays correct while the player walks, which a baked vertex
+    // colour could not (the chunk geometry is cached across frames).
     static NSString* lightingModifier(){
         return @"#pragma arguments\n"
             "float4x4 mcpModelView;\n"
@@ -659,11 +823,16 @@ public:
             "float4 mcpLightAmbient1;\n"
             "float4 mcpLightDiffuse1;\n"
             "float mcpLighting;\n"
+            "float4 mcpFogColor;\n"
+            "float mcpFogStart;\n"
+            "float mcpFogEnd;\n"
+            "float mcpFogDensity;\n"
+            "float mcpFogMode;\n"
             "#pragma body\n"
             "{\n"
             "    float4 base = _geometry.color;\n"
+            "    float4 view = mcpModelView * float4(_geometry.position.xyz, 1.0);\n"
             "    if (mcpLighting > 0.5) {\n"
-            "        float4 view = mcpModelView * float4(_geometry.position.xyz, 1.0);\n"
             "        float3 rawNormal = (mcpModelView * float4(_geometry.normal, 0.0)).xyz;\n"
             "        float normalLength = length(rawNormal);\n"
             "        float3 n = normalLength > 0.000001 ? rawNormal / normalLength : float3(0.0, 0.0, 1.0);\n"
@@ -678,12 +847,45 @@ public:
             "        if (length1 > 0.000001) light += mcpLightAmbient1 + mcpLightDiffuse1 * max(0.0, dot(n, d1.xyz / length1));\n"
             "        base = float4(clamp(base.rgb * light.rgb, 0.0, 1.0), clamp(base.a, 0.0, 1.0));\n"
             "    }\n"
+            "    if (mcpFogMode > 0.5) {\n"
+            "        float depth = max(0.0, -view.z);\n"
+            "        float factor;\n"
+            "        if (mcpFogMode < 1.5) {\n"
+            "            factor = clamp((depth - mcpFogStart) / max(0.001, mcpFogEnd - mcpFogStart), 0.0, 1.0);\n"
+            "        } else {\n"
+            "            float distance = mcpFogMode < 2.5 ? depth : depth * depth;\n"
+            "            factor = clamp(1.0 - exp(-mcpFogDensity * distance), 0.0, 1.0);\n"
+            "        }\n"
+            "        base.rgb = mix(base.rgb, mcpFogColor.rgb, factor);\n"
+            "    }\n"
             "    _geometry.color = base;\n"
             "}\n";
     }
 
     // Binds the uniforms the geometry modifier reads. It runs on every draw, including cache hits:
     // one cached SCNGeometry can be reused by several nodes with different transforms.
+    // The light state is hashed without the model-view: the matrix follows the camera and therefore
+    // changes every frame, while the ambient and both lights change a handful of times a session.
+    uint64_t lightingStateSignature()const{
+        auto iterator=caps.find(GL_LIGHTING);
+        if(iterator==caps.end()||!iterator->second)return 0ull;
+        uint64_t hash=1469598103934665603ull;
+        auto mix=[&](const void* bytes,size_t size){
+            const uint8_t* values=(const uint8_t*)bytes;
+            for(size_t index=0;index<size;index++)hash=(hash^values[index])*1099511628211ull;
+        };
+        mix(&globalAmbient,sizeof(globalAmbient));
+        auto lightAt=[&](int index){
+            auto cap=index==0?caps.find(GL_LIGHT0):caps.find(GL_LIGHT1);
+            const bool enabled=cap!=caps.end()&&cap->second;
+            if(!enabled){Vec4 zero{0,0,0,0};mix(&zero,sizeof(zero));return;}
+            mix(&lights[index].position,sizeof(Vec4));
+            mix(&lights[index].ambient,sizeof(Vec4));
+            mix(&lights[index].diffuse,sizeof(Vec4));
+        };
+        lightAt(0);lightAt(1);
+        return hash;
+    }
     void bindLightingUniforms(SCNGeometry* geometry,const Mat4& modelView){
         const bool lightingEnabled=caps[GL_LIGHTING];
         [geometry setValue:@(lightingEnabled?1.0f:0.0f) forKey:@"mcpLighting"];
@@ -718,7 +920,10 @@ public:
         auto textureIterator=textures.find(boundTexture);
         if(textureIterator!=textures.end())ensureTexture(textureIterator->second);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
+        const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
+        const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay;
+        // Resolved once per draw: a per-vertex map lookup would cost a hash per vertex.
+        const bool fogOn=!orthographic&&!darken&&fogEnabled();
 
         // Everything that changes the packed vertex data or the material identifies this draw. A
         // terrain chunk keeps the same VBO for many frames, so its packed SCNGeometry is built once
@@ -766,8 +971,11 @@ public:
         if(caps[GL_CULL_FACE])key.flags|=32u;
         if(caps[GL_DEPTH_TEST])key.flags|=64u;
         if(depthMask)key.flags|=128u;
-        // Lighting decides whether the geometry carries the custom vertex stage at all.
+        // Lighting (and fog, which rides in the same modifier) decides whether the geometry carries
+        // the custom vertex stage at all.
         if(caps[GL_LIGHTING])key.flags|=256u;
+        if(overlay)key.flags|=512u;
+        if(fogOn)key.flags|=1024u;
         if(hasTexture){
             if(textureIterator->second.minFilter==GL_LINEAR)key.textureFlags|=1u;
             if(textureIterator->second.magFilter==GL_LINEAR)key.textureFlags|=2u;
@@ -803,7 +1011,13 @@ public:
                 if(iterator->second.textureVersion!=currentTextureVersion&&material){
                     // An animated atlas changes every frame; its geometry is reused and only the
                     // texture on the material is swapped.
-                    material.diffuse.contents=(hasTexture?(cutout?cutoutTexture(textureIterator->second,alphaRef):textureIterator->second.texture):[SKColor whiteColor]);
+                    if(iterator->second.overlay){
+                        // A multiply overlay has its own baked copy of the atlas; rebuild that.
+                        SKTexture* reused=hasTexture?overlayTexture(textureIterator->second,2.0f*clampf(currentColor.x,0,1),caps[GL_ALPHA_TEST],alphaRef):nil;
+                        material.diffuse.contents=reused?reused:[SKColor whiteColor];
+                    }else{
+                        material.diffuse.contents=(hasTexture?(cutout?cutoutTexture(textureIterator->second,alphaRef):textureIterator->second.texture):[SKColor whiteColor]);
+                    }
                     iterator->second.textureVersion=currentTextureVersion;
                 }
                 iterator->second.lastFrame=frameStamp;
@@ -832,8 +1046,9 @@ public:
                 Vec4 base=colorAttribute.enabled
                     ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
                     :currentColor;
-                // The vignette folds the colour into its multiplier texture, so it must not apply twice.
-                if(darken)base={1,1,1,1};
+                // The vignette and the "2 * source * destination" overlay fold the colour into their
+                // texture, so it must not apply twice.
+                if(darken||overlay)base={1,1,1,1};
                 colors.insert(colors.end(),{base.x,base.y,base.z,base.w});
                 // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
                 Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
@@ -873,7 +1088,7 @@ public:
             if(indices.empty())return;
 
             vertexCount=(NSInteger)(positions.size()/3);
-            if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
+            if(stageDiagnostics&&!dumpTriggered&&vertexCount>500){dumpTriggered=true;dumpFrames=3;}
             NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
             NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
             NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
@@ -893,11 +1108,14 @@ public:
             // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
             // water pass - already have their colour in the vertex source, and a geometry modifier
             // makes SceneKit take a slower custom path with no benefit.
-            if(caps[GL_LIGHTING])geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
+            // The modifier carries per-draw fog as well as per-vertex lighting, so it is attached
+            // whenever either is in use.
+            if(caps[GL_LIGHTING]||(caps[GL_FOG]&&!orthographic))geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
             if(cacheable){
                 CachedGeometry entry;
                 entry.geometry=geometry;entry.material=material;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
                 entry.textureVersion=currentTextureVersion;
+                entry.overlay=overlay;
                 geometryCache[key]=entry;
                 cacheStored++;
             }
@@ -932,7 +1150,43 @@ public:
         }
 
         if(geometry&&!material)material=geometry.materials.firstObject;
-        if(caps[GL_LIGHTING])bindLightingUniforms(geometry,modelView);
+        // The lighting and fog uniforms are per geometry, not per scene, so they are safe to set
+        // here - but every set is a key-value-coded write that makes SceneKit rebuild part of its
+        // shading state, and there are fifty draws a frame. Only a real change is pushed through.
+        CachedGeometry* cached=nullptr;
+        if(cacheable){
+            auto iterator=geometryCache.find(key);
+            if(iterator!=geometryCache.end())cached=&iterator->second;
+        }
+        // Every draw that carries the modifier needs its arguments bound, including the fog ones:
+        // a declared argument that was never set makes SceneKit reject the shader.
+        const bool fogUniforms=caps[GL_FOG]&&!orthographic;
+        if(caps[GL_LIGHTING]||fogUniforms){
+            const uint64_t signature=caps[GL_LIGHTING]?lightingStateSignature():0ull;
+            // lightSignature starts at ~0ull, so the first draw of a geometry always binds.
+            const bool matrixChanged=!cached||std::memcmp(cached->lightMatrix,modelView.m,sizeof(modelView.m))!=0;
+            if(!cached||cached->lightSignature!=signature){
+                bindLightingUniforms(geometry,modelView);
+                if(cached){
+                    cached->lightSignature=signature;
+                    std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
+                }
+            }else if(matrixChanged&&caps[GL_LIGHTING]){
+                // Only the camera followed by this geometry moved, so one uniform is enough.
+                SCNMatrix4 matrix;
+                std::memcpy(&matrix,modelView.m,sizeof(matrix));
+                [geometry setValue:[NSValue valueWithSCNMatrix4:matrix] forKey:@"mcpModelView"];
+                std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
+            }
+            const uint64_t fog=fogUniforms?fogSignature():~0ull;
+            if(!cached||cached->fogSignature!=fog){
+                // ~0ull marks "no fog": a draw without GL fog clears the mode once, then costs
+                // nothing. The field starts at 0 so the first draw always binds.
+                if(fogUniforms)bindFogUniforms(geometry);
+                else [geometry setValue:@(0.0f) forKey:@"mcpFogMode"];
+                if(cached)cached->fogSignature=fog;
+            }
+        }
         // Nodes are pooled and reused so SceneKit keeps the geometry resident. The node is hidden at
         // the start of the frame and shown here; the rendering order still encodes the GL layer band.
         SCNNode* node=nil;
@@ -969,7 +1223,6 @@ public:
                 node.parentNode!=nil?1:0,node.hidden?1:0,material.readsFromDepthBuffer?1:0,material.writesToDepthBuffer?1:0,material.doubleSided?1:0,
                 minZ,maxZ,minX,maxX,minY,maxY,(unsigned long)outerScene.rootNode.childNodes.count);
         }
-        applyFog(outerScene);
         emittedVertices+=(uint64_t)vertexCount;
         if(orthographic)orthographicDraws++;
         drawCalls++;
@@ -989,6 +1242,9 @@ public:
         // The vignette darkens the frame with dst * (1 - src). The colour is folded into the
         // multiplier texture instead, so the geometry must not multiply it in a second time.
         const bool darken=caps[GL_BLEND]&&blendSrc==GL_ZERO&&blendDst==GL_ONE_MINUS_SRC_COLOR;
+        // "2 * source * destination": baked into a texture copy by makeMaterial, so the vertex
+        // colour must stay neutral here too.
+        const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
         // glPolygonOffset is used by LevelRenderer to avoid z-fighting; approximate it by
         // nudging view-space depth away from the camera, since SceneKit exposes no polygon offset.
         float depthBias=0;
@@ -1017,6 +1273,8 @@ public:
         // One matrix product instead of one per vertex: the clip position is what the projection
         // and the near-plane test both need.
         const Mat4 modelViewProjection=projection*modelView;
+        // The CPU path bakes fog the same way the shader does, so both vertex paths agree.
+        const bool fogOn=fogEnabled()&&!orthographic&&!darken;
         float lowestColorAlpha=1.0f,highestColorAlpha=0.0f;
         for(int index=0;index<count;index++){
             CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
@@ -1033,8 +1291,16 @@ public:
                 ?Vec4{value.normal[0],value.normal[1],value.normal[2],0}
                 :currentNormal;
             Vec4 lit=litColor(base,out.view,vertexNormal,lightingEnabled,light0Enabled,light1Enabled);
-            out.color[0]=lit.x;out.color[1]=lit.y;out.color[2]=lit.z;out.color[3]=lit.w;
-            if(darken){out.color[0]=out.color[1]=out.color[2]=out.color[3]=1;}
+            if(!darken&&!overlay){out.color[0]=lit.x;out.color[1]=lit.y;out.color[2]=lit.z;out.color[3]=lit.w;}
+            if(darken||overlay){out.color[0]=out.color[1]=out.color[2]=out.color[3]=1;}
+            if(fogOn){
+                const float factor=fogFactor(-out.view.z);
+                if(factor>0.0f){
+                    out.color[0]+=(fogColor.x-out.color[0])*factor;
+                    out.color[1]+=(fogColor.y-out.color[1])*factor;
+                    out.color[2]+=(fogColor.z-out.color[2])*factor;
+                }
+            }
             lowestColorAlpha=std::min(lowestColorAlpha,out.color[3]);
             highestColorAlpha=std::max(highestColorAlpha,out.color[3]);
             out.normal[0]=value.normal[0];out.normal[1]=value.normal[1];out.normal[2]=value.normal[2];
@@ -1194,7 +1460,6 @@ public:
         node.renderingOrder=layerCount*100000+drawSequence++;
         node.castsShadow=NO;
         [outerScene.rootNode addChildNode:node];
-        applyFog(outerScene);
         drawCalls++;
         drawSeconds+=NSDate.timeIntervalSinceReferenceDate-drawStarted;
     }
@@ -1211,11 +1476,22 @@ public:
         if(w==0||h==0)return;
         auto rgba=rgbaPixels(w,h,format,type,pixels);
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
+        // Atlases only. Filling the transparent texels once per upload keeps every later sample -
+        // point sampling on a tile border as well as the mip chain - free of the black they store.
+        if(allocateTexture&&texture.width>=64&&texture.height>=64)bleedTransparentTexels(texture);
         texture.dirty=true;
         texture.version++;
+        // The alpha stamp only keys the cut-out mask. Walking the whole 256x256 atlas twelve times a
+        // frame cost several milliseconds of every frame, so only a sample of the texels is hashed:
+        // an animated atlas scrolls its colour, never its alpha, and a real alpha edit still moves
+        // the stamp because it touches many texels at once.
         uint32_t signature=0;
-        for(size_t index=3;index<texture.pixels.size();index+=4)signature=signature*131u+texture.pixels[index];
-        texture.alphaSignature=signature;
+        const size_t texels=texture.pixels.size()/4;
+        const size_t stride=texels>4096?4:1;
+        for(size_t index=0;index<texels;index+=stride)signature=signature*131u+texture.pixels[index*4+3];
+        if(signature!=texture.alphaSignature){
+            texture.alphaSignature=signature;
+        }
         darkenTexture=nil;darkenTextureKey=0;
         uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;
     }
@@ -1276,7 +1552,15 @@ void WatchGLFinishFrame(void){if(g)g->finishFrame();}
 int WatchGLEndFrame(uint8_t* pixels,int byteCount){if(!g||!pixels||byteCount<g->width*g->height*4)return 0;std::memset(pixels,0,g->width*g->height*4);for(int index=3;index<g->width*g->height*4;index+=4)pixels[index]=255;return 1;}
 void* WatchGLGetScene(void){return g?(__bridge void*)g->outerScene:nullptr;}
 void* WatchGLGetCamera(void){return g?(__bridge void*)g->cameraNode:nullptr;}
-void WatchGLDestroyContext(void){if(g){delete g;g=nullptr;}}
+void WatchGLDestroyContext(void){
+    if(!g)return;
+    // A teardown in the middle of a frame must not leave an open transaction behind.
+    if(g->transactionOpen){
+        [SCNTransaction commit];
+        g->transactionOpen=false;
+    }
+    delete g;g=nullptr;
+}
 int WatchGLWidth(void){return g?g->width:0;}
 int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}

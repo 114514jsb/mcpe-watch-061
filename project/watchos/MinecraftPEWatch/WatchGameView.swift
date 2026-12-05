@@ -72,6 +72,7 @@ private struct WatchDialogView: View {
     @State private var seed = ""
     @State private var message = ""
     @State private var creative = false
+    @FocusState private var keyboardVisible: Bool
     @AppStorage("mp_username") private var username = "WatchPlayer"
     @AppStorage("gfx_fancygraphics") private var fancyGraphics = true
     @AppStorage("gfx_viewbobbing") private var viewBobbing = true
@@ -96,11 +97,29 @@ private struct WatchDialogView: View {
                 .padding(.horizontal, 4)
             }
             .navigationTitle(title)
+            // A sheet on watchOS can be covered completely by the system keyboard, which made the
+            // in-content Cancel button unreachable and the chat appear to be stuck open. A cancel
+            // action lives in the navigation bar, above the keyboard, for every dialog.
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss(accepted: false) }
+                }
+            }
         }
         .onDisappear {
             if controller.activeDialog?.id == dialog.id {
                 controller.finishDialog(dialog.id, values: [], accepted: false)
             }
+        }
+    }
+
+    /// Drops the keyboard first. Dismissing a sheet while the text field still holds focus leaves
+    /// the watchOS keyboard on screen over the game, and that overlay swallows the next touches.
+    private func dismiss(accepted: Bool, values: [String] = []) {
+        keyboardVisible = false
+        let id = dialog.id
+        DispatchQueue.main.async {
+            controller.finishDialog(id, values: values, accepted: accepted)
         }
     }
 
@@ -116,39 +135,44 @@ private struct WatchDialogView: View {
 
     private var createWorld: some View {
         Group {
-            TextField("世界名称", text: $name)
-            TextField("种子（可留空）", text: $seed)
+            TextField("世界名称", text: $name).focused($keyboardVisible)
+            TextField("种子（可留空）", text: $seed).focused($keyboardVisible)
             Picker("模式", selection: $creative) {
                 Text("创造").tag(true)
                 Text("生存").tag(false)
             }
             .pickerStyle(.navigationLink)
             Button("创建") {
-                controller.finishDialog(1, values: [name, seed, creative ? "creative" : "survival"], accepted: true)
+                dismiss(accepted: true, values: [name, seed, creative ? "creative" : "survival"])
             }
-            Button("取消", role: .cancel) { controller.finishDialog(1, values: [], accepted: false) }
+            Button("取消", role: .cancel) { dismiss(accepted: false) }
         }
     }
 
     private var renameWorld: some View {
         Group {
-            TextField("世界名称", text: $name)
-            Button("保存") { controller.finishDialog(4, values: [name], accepted: true) }
-            Button("取消", role: .cancel) { controller.finishDialog(4, values: [], accepted: false) }
+            TextField("世界名称", text: $name).focused($keyboardVisible)
+            Button("保存") { dismiss(accepted: true, values: [name]) }
+            Button("取消", role: .cancel) { dismiss(accepted: false) }
         }
     }
 
     private var chat: some View {
         Group {
+            // The submit key on the watch keyboard is the fastest way out, and it keeps working when
+            // the keyboard covers the buttons underneath the field.
             TextField("消息或命令", text: $message)
-            Button("发送") { controller.finishDialog(2, values: [message], accepted: true) }
-            Button("取消", role: .cancel) { controller.finishDialog(2, values: [], accepted: false) }
+                .focused($keyboardVisible)
+                .submitLabel(.send)
+                .onSubmit { dismiss(accepted: true, values: [message]) }
+            Button("发送") { dismiss(accepted: true, values: [message]) }
+            Button("取消", role: .cancel) { dismiss(accepted: false) }
         }
     }
 
     private var options: some View {
         Group {
-            TextField("玩家名", text: $username)
+            TextField("玩家名", text: $username).focused($keyboardVisible)
             Toggle("精细画面", isOn: $fancyGraphics)
             Toggle("视角摇晃", isOn: $viewBobbing)
             Toggle("触控方向盘", isOn: $touchJoypad)
@@ -161,7 +185,7 @@ private struct WatchDialogView: View {
                 Text("普通").tag(2)
                 Text("困难").tag(3)
             }
-            Button("完成") { controller.finishDialog(3, values: [], accepted: true) }
+            Button("完成") { dismiss(accepted: true) }
         }
     }
 }

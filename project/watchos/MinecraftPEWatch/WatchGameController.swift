@@ -44,6 +44,8 @@ final class WatchGameController: ObservableObject {
     @Published var inGame = false
     private var dialogObserver: NSObjectProtocol?
     private var dragging = false
+    private var frameDurations: [Double] = []
+    private let frameLogging = ProcessInfo.processInfo.arguments.contains("-MCPEAutoWorld")
 
     init() {
         dialogObserver = NotificationCenter.default.addObserver(forName: .MCPEWatchDialog, object: nil, queue: .main) { [weak self] note in
@@ -80,13 +82,35 @@ final class WatchGameController: ObservableObject {
     private func frameLoop() async {
         let period = 1.0 / 30.0
         while bridge.running {
+            // The frame loop keeps ticking while a sheet is up: the game's clock is driven by the
+            // same call, and stopping it would make the world jump forward when the sheet closes.
+            // The scene behind a modal sheet costs no rasterisation because the host view is not on
+            // screen; what is left is the GL translation, which the stage log measures separately.
             let started = CFAbsoluteTimeGetCurrent()
             renderFrame()
-            let elapsed = CFAbsoluteTimeGetCurrent() - started
-            let remaining = max(0, period - elapsed)
+            recordFrameDuration(CFAbsoluteTimeGetCurrent() - started)
+            let remaining = max(0, period - (CFAbsoluteTimeGetCurrent() - started))
             // Task.sleep yields the main actor, so touches, the sheet and the crown keep working.
             try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
         }
+    }
+
+    /// Frame time is the number that decides whether the game feels smooth, so the smoke run logs
+    /// it: average, worst case and the share of frames that missed the 30 Hz budget. `drawSeconds`
+    /// in the renderer's own stage log covers the GL translation only.
+    private func recordFrameDuration(_ seconds: Double) {
+        guard frameLogging else { return }
+        frameDurations.append(seconds)
+        guard frameDurations.count >= 60 else { return }
+        let sorted = frameDurations.sorted()
+        let slow = frameDurations.filter { $0 > 1.0 / 30.0 }.count
+        NSLog("MCPE_FPS frames=%d avg=%.2fms p50=%.2fms p95=%.2fms slow=%d/%d",
+              frameDurations.count,
+              frameDurations.reduce(0, +) / Double(frameDurations.count) * 1000,
+              sorted[sorted.count / 2] * 1000,
+              sorted[min(sorted.count - 1, Int(Double(sorted.count) * 0.95))] * 1000,
+              slow, frameDurations.count)
+        frameDurations.removeAll(keepingCapacity: true)
     }
 
     private func renderFrame() {
@@ -119,11 +143,16 @@ final class WatchGameController: ObservableObject {
     }
 
     func finishDialog(_ id: Int, values: [String], accepted: Bool) {
+        // The sheet's onDisappear also reports a dismissal; whichever runs second must not send a
+        // second answer to the game, since the game has already left the screen by then.
+        guard activeDialog != nil else { return }
         if id == 2, accepted, let text = values.first {
             bridge.sendText(text, submit: true)
         }
         if id == 3 { bridge.applyWatchOptions() }
         bridge.completeDialog(withValues: values, status: Int32(accepted ? 1 : 0))
+        // Cleared last: the game reads the dialog result on its next frame, which is the frame the
+        // loop resumes rendering on.
         activeDialog = nil
     }
 }
