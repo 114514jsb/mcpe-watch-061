@@ -118,7 +118,7 @@ public:
     // Time spent inside draw() this frame, to tell the renderer's cost from the game's.
     double drawSeconds=0;
     // How many draws were served from the geometry cache this frame, and how many had to be built.
-    uint64_t cacheHits=0,cacheMisses=0;
+    uint64_t cacheHits=0,cacheMisses=0,cacheNoBuffer=0,cacheNoBytes=0,cacheStored=0;
     // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
     double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
     uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
@@ -233,7 +233,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
-        cacheHits=0;cacheMisses=0;
+        cacheHits=0;cacheMisses=0;cacheNoBuffer=0;cacheNoBytes=0;cacheStored=0;
         replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
     }
@@ -654,10 +654,9 @@ public:
         // The vertex stage runs on the GPU. The node transform carries the GL model-view rescaled
         // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
         Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
-        // The GUI's model-view only translates by -2000 (its z is meaningless). Cancelling that
-        // translation keeps every 2D vertex on the plane, instead of letting the large z push the
-        // layer microns wide at the centre of the screen.
-        if(orthographic)nodeTransform.m[14]=-std::max(minimumDistance,2.0f)-modelView.m[14];
+        // The 2D plane sits two units in front of the camera. The product already carries the GUI's
+        // -2000 model-view translation, so the translation is simply replaced, not cancelled.
+        if(orthographic)nodeTransform.m[14]=-std::max(minimumDistance,2.0f);
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
 
@@ -666,8 +665,8 @@ public:
         bool cacheable=bufferBacked;
         if(cacheable){
             auto iterator=buffers.find(vertex.buffer);
-            cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty();
-        }
+            if(iterator==buffers.end()||iterator->second.bytes.empty()){cacheable=false;cacheNoBytes++;}
+        }else cacheNoBuffer++;
         SCNGeometry* geometry=nil;
         SCNMaterial* material=nil;
         NSInteger vertexCount=0;
@@ -760,6 +759,7 @@ public:
                 CachedGeometry entry;
                 entry.geometry=geometry;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
                 geometryCache[key]=entry;
+                cacheStored++;
             }
 
             if(dumpFrames>0){
@@ -1129,7 +1129,7 @@ void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
