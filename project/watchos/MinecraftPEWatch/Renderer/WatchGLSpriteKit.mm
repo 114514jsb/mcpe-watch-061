@@ -679,10 +679,10 @@ public:
     // A material carries the whole fixed-function state: texture, filters, wrap, blend, depth and
     // culling. Building one per draw made SceneKit resolve a program binding twelve times a frame
     // for the stream draws alone, which is pure CPU. The same state keeps the same material.
-    uint64_t materialSignature(bool hasTexture,bool orthographic,bool darken,bool overlay){
+    uint64_t materialSignature(bool hasTexture,bool orthographic,bool darken,bool overlay,TextureState* texture){
         uint64_t hash=1469598103934665603ull;
         auto mix=[&hash](uint64_t value){hash=(hash^value)*1099511628211ull;};
-        mix(hasTexture?1:0);mix((uint64_t)boundTexture);mix(currentTextureVersion);
+        mix(hasTexture?1:0);mix((uint64_t)boundTexture);mix(texture?(uint64_t)texture->version:0ull);
         mix(orthographic?1:0);mix(darken?1:0);mix(overlay?1:0);
         mix((uint64_t)(clampf(currentColor.x,0,1)*255));mix((uint64_t)(clampf(currentColor.y,0,1)*255));
         mix((uint64_t)(clampf(currentColor.z,0,1)*255));mix((uint64_t)(clampf(currentColor.w,0,1)*255));
@@ -704,7 +704,7 @@ public:
     }
     SCNMaterial* cachedMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken){
         const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
-        const uint64_t signature=materialSignature(hasTexture,orthographic,darken,overlay);
+        const uint64_t signature=materialSignature(hasTexture,orthographic,darken,overlay,texture);
         auto iterator=materialCache.find(signature);
         if(iterator!=materialCache.end())return iterator->second;
         materialSeconds-=NSDate.timeIntervalSinceReferenceDate;
