@@ -278,6 +278,10 @@ void ItemInHandRenderer::render( float a )
 	//w.start();
 
 	float h = oHeight + (height - oHeight) * a;
+	// The arm is positioned for a landscape view. On the watch's portrait screen the fixed x offset
+	// lands outside the right edge of the frustum, so pull it back towards the centre when narrow.
+	float aspect = (mc->height > 0) ? (mc->width / (float)mc->height) : 1.0f;
+	float handX = aspect < 1.4f ? aspect / 1.4f : 1.0f;
 	Player* player = mc->player;
 	// if (selectedTile==NULL) return;
 	LocalPlayer* localPlayer = (LocalPlayer*)(player);
@@ -347,7 +351,7 @@ void ItemInHandRenderer::render( float a )
 			glTranslatef2(-swing2 * 0.4f, (float) Mth::sin(sqrtSwing * Mth::PI * 2) * 0.2f, -swing1 * 0.2f);
 		}
 
-		glTranslatef2(0.7f * d, -0.65f * d - (1 - h) * 0.6f, -0.9f * d);
+		glTranslatef2(0.7f * d * handX, -0.65f * d - (1 - h) * 0.6f, -0.9f * d);
 
 		glRotatef2(45, 0, 1, 0);
 		glEnable2(GL_RESCALE_NORMAL);
@@ -405,7 +409,7 @@ void ItemInHandRenderer::render( float a )
 		const float swing2 = Mth::sin(sqrtSwing * Mth::PI);
 
 		glTranslatef2(-swing2 * 0.3f, (float) Mth::sin(Mth::sqrt(swing) * Mth::PI * 2) * 0.4f, -swing1 * 0.4f);
-		glTranslatef2(0.8f * d, -0.75f * d - (1 - h) * 0.6f, -0.9f * d);
+		glTranslatef2(0.8f * d * handX, -0.75f * d - (1 - h) * 0.6f, -0.9f * d);
 
 		glRotatef2(45, 0, 1, 0);
 //		glEnable2(GL_RESCALE_NORMAL);

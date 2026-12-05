@@ -70,9 +70,29 @@ struct TextureState{
     int width=0,height=0;
     std::vector<uint8_t> pixels;
     SKTexture* texture=nil;
+    // Bumped whenever the pixels are uploaded, so a cached geometry never keeps an old texture.
+    uint64_t version=0;
     GLint minFilter=GL_NEAREST,magFilter=GL_NEAREST,wrapS=GL_REPEAT,wrapT=GL_REPEAT;
 };
-struct BufferState{std::vector<uint8_t> bytes;};
+struct BufferState{
+    std::vector<uint8_t> bytes;
+    // Bumped on every upload. A cached draw keyed on this generation is rebuilt when the VBO changes.
+    uint64_t generation=0;
+    uint64_t lastUploadFrame=0;
+};
+// Identity of one GL draw: everything that decides the vertex data SceneKit must hold. Two draws
+// with an equal key can share one SCNGeometry, which is the whole point of the cache below.
+struct DrawKey{
+    GLenum mode=0;GLint first=0;GLsizei count=0;
+    struct AttributeIdentity{GLuint buffer=0;const void* pointer=nullptr;GLsizei stride=0;GLenum type=0;GLint size=0;uint64_t generation=0;} attributes[4];
+    float color[4]{};
+    float textureMatrix[16]{};
+    GLuint texture=0;uint64_t textureVersion=0;
+    uint32_t flags=0,layerBand=0,alphaReference=0,textureFlags=0;
+    uint32_t blendSource=0,blendDestination=0,depthFunction=0,cullMode=0,alphaFunction=0,colorMaskBits=0;
+    bool operator==(const DrawKey& other)const{return std::memcmp(this,&other,sizeof(*this))==0;}
+};
+struct DrawKeyHash{size_t operator()(const DrawKey& key)const{const uint8_t* bytes=(const uint8_t*)&key;uint64_t hash=1469598103934665603ull;for(size_t index=0;index<sizeof(key);index++){hash^=bytes[index];hash*=1099511628211ull;}return(size_t)hash;}};
 struct LightState{Vec4 position{0,0,1,0},ambient{0,0,0,1},diffuse{1,1,1,1},specular{1,1,1,1};};
 struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
@@ -134,6 +154,17 @@ public:
     // The frustum the CPU projects into. It must match the camera the host renders with.
     float cameraNear=0.1f,cameraFar=2000.0f,cameraFovDegrees=60.0f;
     std::vector<ClipVertex> sourceVertices,clippedVertices;
+    // A frame stamp plus a geometry cache. Terrain VBOs only change when a chunk is rebuilt, yet the
+    // old code re-read and re-packed every vertex into a fresh SCNGeometry on every frame. The cache
+    // keys the packed geometry on the VBO identity and its upload generation, so a static chunk is
+    // packed once and afterwards only its node transform changes.
+    uint64_t frameStamp=0;
+    struct CachedGeometry{SCNGeometry* geometry=nil;NSInteger vertexCount=0;uint64_t lastFrame=0;};
+    std::unordered_map<DrawKey,CachedGeometry,DrawKeyHash> geometryCache;
+    // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
+    // host only has to re-render it. A node is hidden at the start of a frame and shown when drawn.
+    std::vector<SCNNode*> nodePool;
+    size_t nodeCursor=0;
 
     bool initialize(int w,int h){
         width=w;height=h;
@@ -186,6 +217,15 @@ public:
         outerScene.fogStartDistance=0;
         outerScene.fogEndDistance=1.0e9;
         outerScene.fogDensityExponent=1;
+        frameStamp++;
+        nodeCursor=0;
+        for(SCNNode* node:nodePool)node.hidden=YES;
+        if(geometryCache.size()>512){
+            for(auto iterator=geometryCache.begin();iterator!=geometryCache.end();){
+                if(iterator->second.lastFrame+6<frameStamp)iterator=geometryCache.erase(iterator);
+                else ++iterator;
+            }
+        }
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
@@ -193,11 +233,9 @@ public:
         if(dumpFrames>0)dumpFrames--;
     }
 
-    // Removes this frame's geometry from the scene, keeping the scene and camera for the next frame.
+    // Starts a new band. The cached nodes stay in the scene and are hidden instead of removed, so
+    // SceneKit can keep their geometry resident between frames.
     void releaseLayers(){
-        for(SCNNode* child in outerScene.rootNode.childNodes){
-            if(child!=cameraNode)[child removeFromParentNode];
-        }
         layerCount=0;drawSequence=0;
     }
 
@@ -210,6 +248,10 @@ public:
     void ensureLayer(){if(!outerScene)beginFrame();}
     void clear(GLbitfield mask){
         if(mask&GL_COLOR_BUFFER_BIT){
+            // A colour clear starts a new pass, so every node from the previous pass is hidden and
+            // the band/order counters restart. The nodes themselves stay for reuse.
+            for(SCNNode* node:nodePool)node.hidden=YES;
+            nodeCursor=0;
             releaseLayers();
             outerScene.background.contents=[SKColor colorWithRed:clearColorValue.x green:clearColorValue.y blue:clearColorValue.z alpha:clearColorValue.w];
         }
@@ -432,19 +474,21 @@ public:
     // clip space: a vertex behind the eye is rejected by the near plane instead of being faked.
     Mat4 cameraRescale(const Mat4& projection,bool orthographic,float tanHalfFov,float aspect,float minimumDistance){
         Mat4 result;
-        const float scaleX=tanHalfFov*aspect*(orthographic?minimumDistance:1.0f);
-        const float scaleY=tanHalfFov*(orthographic?minimumDistance:1.0f);
+        // The 2D layers sit on a plane two units in front of the camera instead of hugging the near
+        // plane. A z scale of 1e-6 made the node transform nearly singular, and SceneKit answers a
+        // transform it cannot invert by dropping the node, so the hearts and hotbar never showed.
+        const float planeDistance=orthographic?std::max(minimumDistance,2.0f):1.0f;
+        const float scaleX=tanHalfFov*aspect*planeDistance;
+        const float scaleY=tanHalfFov*planeDistance;
         result.m[0]=projection.m[0]*scaleX;result.m[4]=projection.m[4]*scaleX;
         result.m[8]=projection.m[8]*scaleX;result.m[12]=projection.m[12]*scaleX;
         result.m[1]=projection.m[1]*scaleY;result.m[5]=projection.m[5]*scaleY;
         result.m[9]=projection.m[9]*scaleY;result.m[13]=projection.m[13]*scaleY;
         if(orthographic){
-            // A 2D layer has no meaningful depth, so every vertex sits on one plane just beyond the
-            // near plane and is drawn in submission order. A depth clear between GL layers cannot
-            // be reproduced inside a single SceneKit pass, so the layers are separated by order.
-            // The z scale is tiny rather than zero: a singular transform cannot be inverted, and
-            // SceneKit drops geometry whose transform it cannot invert.
-            result.m[2]=0;result.m[6]=0;result.m[10]=1.0e-6f;result.m[14]=-minimumDistance;
+            // A 2D layer has no meaningful depth, so it gets a shallow but real depth range and is
+            // drawn in submission order. A depth clear between GL layers cannot be reproduced inside
+            // a single SceneKit pass, so the layers are separated by rendering order instead.
+            result.m[2]=0;result.m[6]=0;result.m[10]=0.35f;result.m[14]=-planeDistance;
         }else{
             // The real view depth is kept, so SceneKit's depth buffer and fog see what GL saw.
             result.m[2]=0;result.m[6]=0;result.m[10]=1;result.m[14]=0;
@@ -490,95 +534,15 @@ public:
             "}\n";
     }
 
-    void drawGpu(GLenum mode,GLint first,GLsizei count,const Mat4& modelView,const Mat4& projection,const Mat4& textureMatrix,bool orthographic,bool darken,float tanHalfFov,float aspect,float minimumDistance){
-        const ResolvedAttribute vertexAttribute=resolveAttribute(vertex,3);
-        const ResolvedAttribute texCoordAttribute=resolveAttribute(texCoord,2);
-        const ResolvedAttribute normalAttribute=resolveAttribute(normal,3);
-        const ResolvedAttribute colorAttribute=resolveAttribute(color,std::min(4,color.size));
-        // Nothing is transformed here: the vertices go to the GPU exactly as GL handed them over.
-        std::vector<float> positions,normals,colors,uvs;
-        positions.reserve((size_t)count*3);normals.reserve((size_t)count*3);
-        colors.reserve((size_t)count*4);uvs.reserve((size_t)count*2);
-        for(int index=0;index<count;index++){
-            CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
-            positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
-            normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
-            // glColor is the fallback when no colour array is bound, matching the software rasterizer.
-            Vec4 base=colorAttribute.enabled
-                ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
-                :currentColor;
-            // The vignette folds the colour into its multiplier texture, so it must not apply twice.
-            if(darken)base={1,1,1,1};
-            colors.insert(colors.end(),{base.x,base.y,base.z,base.w});
-            // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
-            Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
-            uvs.insert(uvs.end(),{uv.x,uv.y});
-        }
-        // No clipping on the CPU: the GPU clips against the near plane in clip space.
-        std::vector<uint32_t> indices;
-        indices.reserve((size_t)count*3);
-        SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
-        if(mode==GL_TRIANGLES){
-            for(int index=0;index+2<count;index+=3)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
-        }else if(mode==GL_TRIANGLE_STRIP){
-            for(int index=0;index+2<count;index++){
-                if(index&1)indices.insert(indices.end(),{(uint32_t)index+1,(uint32_t)index,(uint32_t)index+2});
-                else indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
-            }
-        }else if(mode==GL_TRIANGLE_FAN){
-            for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
-        }else if(mode==GL_QUADS){
-            for(int index=0;index+3<count;index+=4){
-                uint32_t base=(uint32_t)index;
-                indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
-            }
-        }else if(mode==GL_LINES){
-            primitive=SCNGeometryPrimitiveTypeLine;
-            for(int index=0;index+1<count;index+=2)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
-        }else if(mode==GL_LINE_STRIP){
-            primitive=SCNGeometryPrimitiveTypeLine;
-            for(int index=0;index+1<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
-        }else if(mode==GL_LINE_LOOP){
-            primitive=SCNGeometryPrimitiveTypeLine;
-            for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
-        }else if(mode==GL_POINTS){
-            primitive=SCNGeometryPrimitiveTypePoint;
-            for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
-        }else return;
-        if(indices.empty())return;
-
-        NSInteger vertexCount=(NSInteger)(positions.size()/3);
-        emittedVertices+=(uint64_t)vertexCount;
-        if(orthographic)orthographicDraws++;
-        if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
-        NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
-        NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
-        NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
-        NSData* uvData=[NSData dataWithBytes:uvs.data() length:uvs.size()*sizeof(float)];
-        SCNGeometrySource* positionSource=geometrySource(positionData,SCNGeometrySourceSemanticVertex,vertexCount,3);
-        SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,vertexCount,3);
-        SCNGeometrySource* colorSource=geometrySource(colorData,SCNGeometrySourceSemanticColor,vertexCount,4);
-        SCNGeometrySource* uvSource=geometrySource(uvData,SCNGeometrySourceSemanticTexcoord,vertexCount,2);
-        NSData* indexData=[NSData dataWithBytes:indices.data() length:indices.size()*sizeof(uint32_t)];
-        NSInteger primitiveCount=primitive==SCNGeometryPrimitiveTypeLine?(NSInteger)(indices.size()/2):(primitive==SCNGeometryPrimitiveTypePoint?(NSInteger)indices.size():(NSInteger)(indices.size()/3));
-        SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitiveCount bytesPerIndex:sizeof(uint32_t)];
-        SCNGeometry* geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
-        SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
-        [geometry setBoundingBoxMin:&minimum max:&maximum];
-        auto textureIterator=textures.find(boundTexture);
-        bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
-        SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
-        geometry.materials=@[material];
-
-        // The vertex stage runs on the GPU. The node transform carries the GL model-view rescaled
-        // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
-        geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
-        Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
+    // Binds the uniforms the geometry modifier reads. It runs on every draw, including cache hits:
+    // one cached SCNGeometry can be reused by several nodes with different transforms.
+    void bindLightingUniforms(SCNGeometry* geometry,const Mat4& modelView){
+        const bool lightingEnabled=caps[GL_LIGHTING];
+        [geometry setValue:@(lightingEnabled?1.0f:0.0f) forKey:@"mcpLighting"];
+        // All uniforms are bound on every draw: SceneKit expects the declared arguments to exist,
+        // and the cost is a dozen small values next to a frame worth of geometry.
         // A float4x4 uniform is bound from an NSValue. CATransform3D is what Apple's table names,
         // but it is unavailable on watchOS; SCNMatrix4 has the same column-major layout.
-        SCNMatrix4 transform;
-        std::memcpy(&transform,nodeTransform.m,sizeof(transform));
-        // The lighting needs the real GL model-view, not the rescaled node transform.
         SCNMatrix4 modelViewMatrix;
         std::memcpy(&modelViewMatrix,modelView.m,sizeof(modelViewMatrix));
         [geometry setValue:[NSValue valueWithSCNMatrix4:modelViewMatrix] forKey:@"mcpModelView"];
@@ -596,43 +560,210 @@ public:
             [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(ambient.x,ambient.y,ambient.z,ambient.w)] forKey:[@"mcpLightAmbient" stringByAppendingString:suffix]];
             [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(diffuse.x,diffuse.y,diffuse.z,diffuse.w)] forKey:[@"mcpLightDiffuse" stringByAppendingString:suffix]];
         }
-        [geometry setValue:@(caps[GL_LIGHTING]?1.0f:0.0f) forKey:@"mcpLighting"];
+    }
 
-        SCNNode* node=[SCNNode nodeWithGeometry:geometry];
-        node.transform=transform;
-        if(dumpFrames>0){
-            float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f;
-            for(size_t index=0;index+2<positions.size();index+=3){
-                float x=positions[index],y=positions[index+1];
-                minX=std::min(minX,x);maxX=std::max(maxX,x);
-                minY=std::min(minY,y);maxY=std::max(maxY,y);
-            }
-            // Where the geometry actually lands once SceneKit has applied the node transform and
-            // the host camera has projected it, computed here so it can be compared with GL.
-            float ndcMinX=1e30f,ndcMaxX=-1e30f,ndcMinY=1e30f,ndcMaxY=-1e30f,minDepth=1e30f,maxDepth=-1e30f;
-            int behindCamera=0;
-            for(size_t index=0;index+2<positions.size();index+=3){
-                Vec4 world=nodeTransform*Vec4{positions[index],positions[index+1],positions[index+2],1};
-                float depth=-world.z;
-                minDepth=std::min(minDepth,depth);maxDepth=std::max(maxDepth,depth);
-                if(depth<=0.0001f){behindCamera++;continue;}
-                float ndcX=world.x/(tanHalfFov*aspect*depth),ndcY=world.y/(tanHalfFov*depth);
-                ndcMinX=std::min(ndcMinX,ndcX);ndcMaxX=std::max(ndcMaxX,ndcX);
-                ndcMinY=std::min(ndcMinY,ndcY);ndcMaxY=std::max(ndcMaxY,ndcY);
-            }
-            NSLog(@"MCPE_GPUDUMP frame=%llu layer=%ld order=%ld mode=0x%x vertices=%ld ortho=%d depthWrite=%d depthRead=%d blend=%ld doubleSided=%d cull=%ld texture=%d depth=[%.4f %.4f] behind=%d ndcX=[%.3f %.3f] ndcY=[%.3f %.3f] trans=[%.4f %.4f %.4f] lighting=%d",
-                (unsigned long long)diagnosticFrame,(long)layerCount,(long)(layerCount*100000+drawSequence),mode,(long)vertexCount,orthographic?1:0,
-                material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,material.doubleSided?1:0,(long)material.cullMode,hasTexture?1:0,
-                minDepth,maxDepth,behindCamera,ndcMinX,ndcMaxX,ndcMinY,ndcMaxY,
-                nodeTransform.m[12],nodeTransform.m[13],nodeTransform.m[14],
-                caps[GL_LIGHTING]?1:0);
+    void drawGpu(GLenum mode,GLint first,GLsizei count,const Mat4& modelView,const Mat4& projection,const Mat4& textureMatrix,bool orthographic,bool darken,float tanHalfFov,float aspect,float minimumDistance){
+        const ResolvedAttribute vertexAttribute=resolveAttribute(vertex,3);
+        const ResolvedAttribute texCoordAttribute=resolveAttribute(texCoord,2);
+        const ResolvedAttribute normalAttribute=resolveAttribute(normal,3);
+        const ResolvedAttribute colorAttribute=resolveAttribute(color,std::min(4,color.size));
+        auto textureIterator=textures.find(boundTexture);
+        bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
+        const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
+
+        // Everything that changes the packed vertex data or the material identifies this draw. A
+        // terrain chunk keeps the same VBO for many frames, so its packed SCNGeometry is built once
+        // instead of re-reading and re-packing every vertex on every frame.
+        DrawKey key{};
+        key.mode=mode;key.first=first;key.count=count;
+        auto identify=[&](int slot,const PointerState& state,GLint components){
+            key.attributes[slot].buffer=state.buffer;
+            key.attributes[slot].pointer=state.pointer;
+            key.attributes[slot].stride=state.stride;
+            key.attributes[slot].type=state.type;
+            key.attributes[slot].size=components;
+            auto iterator=buffers.find(state.buffer);
+            key.attributes[slot].generation=iterator==buffers.end()?0:iterator->second.generation;
+        };
+        identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
+        std::memcpy(key.color,&currentColor,sizeof(key.color));
+        std::memcpy(key.textureMatrix,textureMatrix.m,sizeof(key.textureMatrix));
+        key.texture=boundTexture;
+        key.textureVersion=(hasTexture?textureIterator->second.version:0);
+        key.layerBand=(layerCount>1?1u:0u);
+        std::memcpy(&key.alphaReference,&alphaRef,sizeof(key.alphaReference));
+        key.blendSource=blendSrc;key.blendDestination=blendDst;key.depthFunction=depthFunc;
+        key.cullMode=cullFace;key.alphaFunction=alphaFunc;
+        key.colorMaskBits=(colorMask[0]?1u:0u)|(colorMask[1]?2u:0u)|(colorMask[2]?4u:0u)|(colorMask[3]?8u:0u);
+        if(orthographic)key.flags|=1u;
+        if(darken)key.flags|=2u;
+        if(caps[GL_BLEND])key.flags|=4u;
+        if(cutout)key.flags|=8u;
+        if(hasTexture)key.flags|=16u;
+        if(caps[GL_CULL_FACE])key.flags|=32u;
+        if(caps[GL_DEPTH_TEST])key.flags|=64u;
+        if(depthMask)key.flags|=128u;
+        if(hasTexture){
+            if(textureIterator->second.minFilter==GL_LINEAR)key.textureFlags|=1u;
+            if(textureIterator->second.magFilter==GL_LINEAR)key.textureFlags|=2u;
+            if(textureIterator->second.wrapS==GL_CLAMP_TO_EDGE)key.textureFlags|=4u;
+            if(textureIterator->second.wrapT==GL_CLAMP_TO_EDGE)key.textureFlags|=8u;
         }
-        // Each GL layer becomes an order band so later layers draw over earlier ones, matching
-        // the depth clears the game issues between passes.
+
+        // The vertex stage runs on the GPU. The node transform carries the GL model-view rescaled
+        // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
+        Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
+        SCNMatrix4 transform;
+        std::memcpy(&transform,nodeTransform.m,sizeof(transform));
+
+        // Only a vertex buffer that has been stable for a few frames is worth caching. Tesselator
+        // output is re-uploaded every frame through one stream buffer, so those draws are rebuilt
+        // each time; a client-side array can change without any upload we could observe, so it is
+        // never cached either.
+        bool cacheable=vertex.buffer!=0
+            &&(!texCoord.enabled||texCoord.buffer!=0)
+            &&(!color.enabled||color.buffer!=0)
+            &&(!normal.enabled||normal.buffer!=0);
+        if(cacheable){
+            auto iterator=buffers.find(vertex.buffer);
+            cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty()&&iterator->second.lastUploadFrame+2<frameStamp;
+        }
+        SCNGeometry* geometry=nil;
+        NSInteger vertexCount=0;
+        if(cacheable){
+            auto iterator=geometryCache.find(key);
+            if(iterator!=geometryCache.end()&&iterator->second.geometry){
+                geometry=iterator->second.geometry;
+                vertexCount=iterator->second.vertexCount;
+                iterator->second.lastFrame=frameStamp;
+            }
+        }
+        if(!geometry){
+            // Nothing is transformed here: the vertices go to the GPU exactly as GL handed them over.
+            std::vector<float> positions,normals,colors,uvs;
+            positions.reserve((size_t)count*3);normals.reserve((size_t)count*3);
+            colors.reserve((size_t)count*4);uvs.reserve((size_t)count*2);
+            for(int index=0;index<count;index++){
+                CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
+                normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
+                // glColor is the fallback when no colour array is bound, matching the software rasterizer.
+                Vec4 base=colorAttribute.enabled
+                    ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
+                    :currentColor;
+                // The vignette folds the colour into its multiplier texture, so it must not apply twice.
+                if(darken)base={1,1,1,1};
+                colors.insert(colors.end(),{base.x,base.y,base.z,base.w});
+                // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
+                Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
+                uvs.insert(uvs.end(),{uv.x,uv.y});
+            }
+            // No clipping on the CPU: the GPU clips against the near plane in clip space.
+            std::vector<uint32_t> indices;
+            indices.reserve((size_t)count*3);
+            SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
+            if(mode==GL_TRIANGLES){
+                for(int index=0;index+2<count;index+=3)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
+            }else if(mode==GL_TRIANGLE_STRIP){
+                for(int index=0;index+2<count;index++){
+                    if(index&1)indices.insert(indices.end(),{(uint32_t)index+1,(uint32_t)index,(uint32_t)index+2});
+                    else indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
+                }
+            }else if(mode==GL_TRIANGLE_FAN){
+                for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
+            }else if(mode==GL_QUADS){
+                for(int index=0;index+3<count;index+=4){
+                    uint32_t base=(uint32_t)index;
+                    indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
+                }
+            }else if(mode==GL_LINES){
+                primitive=SCNGeometryPrimitiveTypeLine;
+                for(int index=0;index+1<count;index+=2)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
+            }else if(mode==GL_LINE_STRIP){
+                primitive=SCNGeometryPrimitiveTypeLine;
+                for(int index=0;index+1<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
+            }else if(mode==GL_LINE_LOOP){
+                primitive=SCNGeometryPrimitiveTypeLine;
+                for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
+            }else if(mode==GL_POINTS){
+                primitive=SCNGeometryPrimitiveTypePoint;
+                for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
+            }else return;
+            if(indices.empty())return;
+
+            vertexCount=(NSInteger)(positions.size()/3);
+            if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
+            NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
+            NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
+            NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
+            NSData* uvData=[NSData dataWithBytes:uvs.data() length:uvs.size()*sizeof(float)];
+            SCNGeometrySource* positionSource=geometrySource(positionData,SCNGeometrySourceSemanticVertex,vertexCount,3);
+            SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,vertexCount,3);
+            SCNGeometrySource* colorSource=geometrySource(colorData,SCNGeometrySourceSemanticColor,vertexCount,4);
+            SCNGeometrySource* uvSource=geometrySource(uvData,SCNGeometrySourceSemanticTexcoord,vertexCount,2);
+            NSData* indexData=[NSData dataWithBytes:indices.data() length:indices.size()*sizeof(uint32_t)];
+            NSInteger primitiveCount=primitive==SCNGeometryPrimitiveTypeLine?(NSInteger)(indices.size()/2):(primitive==SCNGeometryPrimitiveTypePoint?(NSInteger)indices.size():(NSInteger)(indices.size()/3));
+            SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitiveCount bytesPerIndex:sizeof(uint32_t)];
+            geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
+            SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
+            [geometry setBoundingBoxMin:&minimum max:&maximum];
+            SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
+            geometry.materials=@[material];
+            geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
+            if(cacheable){
+                CachedGeometry entry;
+                entry.geometry=geometry;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
+                geometryCache[key]=entry;
+            }
+
+            if(dumpFrames>0){
+                float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f;
+                for(size_t index=0;index+2<positions.size();index+=3){
+                    float x=positions[index],y=positions[index+1];
+                    minX=std::min(minX,x);maxX=std::max(maxX,x);
+                    minY=std::min(minY,y);maxY=std::max(maxY,y);
+                }
+                // Where the geometry actually lands once SceneKit has applied the node transform and
+                // the host camera has projected it, computed here so it can be compared with GL.
+                float ndcMinX=1e30f,ndcMaxX=-1e30f,ndcMinY=1e30f,ndcMaxY=-1e30f,minDepth=1e30f,maxDepth=-1e30f;
+                int behindCamera=0;
+                for(size_t index=0;index+2<positions.size();index+=3){
+                    Vec4 world=nodeTransform*Vec4{positions[index],positions[index+1],positions[index+2],1};
+                    float depth=-world.z;
+                    minDepth=std::min(minDepth,depth);maxDepth=std::max(maxDepth,depth);
+                    if(depth<=0.0001f){behindCamera++;continue;}
+                    float ndcX=world.x/(tanHalfFov*aspect*depth),ndcY=world.y/(tanHalfFov*depth);
+                    ndcMinX=std::min(ndcMinX,ndcX);ndcMaxX=std::max(ndcMaxX,ndcX);
+                    ndcMinY=std::min(ndcMinY,ndcY);ndcMaxY=std::max(ndcMaxY,ndcY);
+                }
+                NSLog(@"MCPE_GPUDUMP frame=%llu layer=%ld order=%ld mode=0x%x vertices=%ld ortho=%d depthWrite=%d depthRead=%d blend=%ld doubleSided=%d cull=%ld texture=%d depth=[%.4f %.4f] behind=%d ndcX=[%.3f %.3f] ndcY=[%.3f %.3f] trans=[%.4f %.4f %.4f] lighting=%d",
+                    (unsigned long long)diagnosticFrame,(long)layerCount,(long)(layerCount*100000+drawSequence),mode,(long)vertexCount,orthographic?1:0,
+                    material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,(long)material.blendMode,material.doubleSided?1:0,(long)material.cullMode,hasTexture?1:0,
+                    minDepth,maxDepth,behindCamera,ndcMinX,ndcMaxX,ndcMinY,ndcMaxY,
+                    nodeTransform.m[12],nodeTransform.m[13],nodeTransform.m[14],
+                    caps[GL_LIGHTING]?1:0);
+            }
+        }
+
+        bindLightingUniforms(geometry,modelView);
+        // Nodes are pooled and reused so SceneKit keeps the geometry resident. The node is hidden at
+        // the start of the frame and shown here; the rendering order still encodes the GL layer band.
+        SCNNode* node=nil;
+        if(nodeCursor<nodePool.size())node=nodePool[nodeCursor];
+        else{
+            node=[SCNNode node];
+            node.castsShadow=NO;
+            [outerScene.rootNode addChildNode:node];
+            nodePool.push_back(node);
+        }
+        nodeCursor++;
+        node.geometry=geometry;
+        node.transform=transform;
+        node.hidden=NO;
         node.renderingOrder=layerCount*100000+drawSequence++;
-        node.castsShadow=NO;
-        [outerScene.rootNode addChildNode:node];
         applyFog(outerScene);
+        emittedVertices+=(uint64_t)vertexCount;
+        if(orthographic)orthographicDraws++;
         drawCalls++;
     }
 
@@ -868,6 +999,7 @@ public:
         auto rgba=rgbaPixels(w,h,format,type,pixels);
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
         texture.texture=makeTexture(texture.width,texture.height,texture.pixels);
+        texture.version++;
         darkenTexture=nil;darkenTextureKey=0;
         uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;
     }
@@ -938,8 +1070,8 @@ void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(fu
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
 void glBlendFunc(GLenum source,GLenum destination){if(record([=]{glBlendFunc(source,destination);}))return;if(g){g->blendSrc=source;g->blendDst=destination;}}
-void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
-void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& bytes=g->buffers[g->boundBuffer].bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;return;}if(data)std::memcpy(bytes.data()+offset,data,size);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
+void glBufferData(GLenum target,GLsizeiptr size,const void* data,GLenum){if(!g||target!=GL_ARRAY_BUFFER||size<0){setError(GL_INVALID_VALUE);return;}NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];buffer.bytes.resize(size);if(data&&size)std::memcpy(buffer.bytes.data(),data,size);buffer.generation++;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
+void glBufferSubData(GLenum target,GLintptr offset,GLsizeiptr size,const void* data){if(!g||target!=GL_ARRAY_BUFFER)return;NSTimeInterval started=NSDate.timeIntervalSinceReferenceDate;g->bufferCalls++;auto& buffer=g->buffers[g->boundBuffer];auto& bytes=buffer.bytes;if(offset<0||size<0||offset+size>(GLintptr)bytes.size()){setError(GL_INVALID_VALUE);g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;return;}if(data)std::memcpy(bytes.data()+offset,data,size);buffer.generation++;buffer.lastUploadFrame=g->frameStamp;g->bufferSeconds+=NSDate.timeIntervalSinceReferenceDate-started;}
 void glCallList(GLuint id){if(record([=]{glCallList(id);}))return;replay(id);}
 void glCallLists(GLsizei count,GLenum type,const GLvoid* pointer){std::vector<GLuint> ids;for(int index=0;index<count;index++){if(type==GL_UNSIGNED_INT)ids.push_back(((const GLuint*)pointer)[index]);else if(type==GL_UNSIGNED_BYTE)ids.push_back(((const GLubyte*)pointer)[index]);else if(type==GL_INT)ids.push_back(((const GLint*)pointer)[index]);}if(record([ids]{for(GLuint id:ids)replay(id);}))return;for(GLuint id:ids)replay(id);}
 void glClear(GLbitfield mask){if(record([=]{glClear(mask);}))return;if(g)g->clear(mask);}
