@@ -163,7 +163,7 @@ public:
     // keys the packed geometry on the VBO identity and its upload generation, so a static chunk is
     // packed once and afterwards only its node transform changes.
     uint64_t frameStamp=0;
-    struct CachedGeometry{SCNGeometry* geometry=nil;NSInteger vertexCount=0;uint64_t lastFrame=0;};
+    struct CachedGeometry{SCNGeometry* geometry=nil;SCNMaterial* material=nil;NSInteger vertexCount=0;uint64_t lastFrame=0;uint64_t textureVersion=0;};
     std::unordered_map<DrawKey,CachedGeometry,DrawKeyHash> geometryCache;
     // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
     // host only has to re-render it. A node is hidden at the start of a frame and shown when drawn.
@@ -627,8 +627,12 @@ public:
         identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
         std::memcpy(key.color,&currentColor,sizeof(key.color));
         std::memcpy(key.textureMatrix,textureMatrix.m,sizeof(key.textureMatrix));
+        // The texture version is deliberately not part of the key: an animated atlas would
+        // otherwise invalidate every chunk that shares it. A hit refreshes the material's contents
+        // instead of repacking 100k vertices for a texture change.
         key.texture=boundTexture;
-        key.textureVersion=(hasTexture?textureIterator->second.version:0);
+        const uint64_t currentTextureVersion=(hasTexture?textureIterator->second.version:0);
+        if(!colorAttribute.enabled)std::memcpy(key.color,&currentColor,sizeof(key.color));
         key.layerBand=(layerCount>1?1u:0u);
         std::memcpy(&key.alphaReference,&alphaRef,sizeof(key.alphaReference));
         key.blendSource=blendSrc;key.blendDestination=blendDst;key.depthFunction=depthFunc;
@@ -674,7 +678,12 @@ public:
             auto iterator=geometryCache.find(key);
             if(iterator!=geometryCache.end()&&iterator->second.geometry){
                 geometry=iterator->second.geometry;
+                material=iterator->second.material;
                 vertexCount=iterator->second.vertexCount;
+                if(iterator->second.textureVersion!=currentTextureVersion&&material){
+                    material.diffuse.contents=(hasTexture?textureIterator->second.texture:[SKColor whiteColor]);
+                    iterator->second.textureVersion=currentTextureVersion;
+                }
                 iterator->second.lastFrame=frameStamp;
                 cacheHits++;
             }
@@ -765,7 +774,8 @@ public:
             if(caps[GL_LIGHTING])geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
             if(cacheable){
                 CachedGeometry entry;
-                entry.geometry=geometry;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
+                entry.geometry=geometry;entry.material=material;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
+                entry.textureVersion=currentTextureVersion;
                 geometryCache[key]=entry;
                 cacheStored++;
             }
