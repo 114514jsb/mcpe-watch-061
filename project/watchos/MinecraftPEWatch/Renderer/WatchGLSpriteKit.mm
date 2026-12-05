@@ -818,7 +818,7 @@ public:
                 }
             }
             NSLog(@"MCPE_ORTHO frame=%llu order=%ld verts=%ld geom=%p parent=%d hidden=%d read=%d write=%d twoSided=%d z=[%.3f %.3f] worldX=[%.3f %.3f] worldY=[%.3f %.3f] sceneChildren=%lu",
-                (unsigned long long)diagnosticFrame,(long)(layerCount*100000+drawSequence),(long)vertexCount,(void*)geometry,
+                (unsigned long long)diagnosticFrame,(long)(layerCount*100000+drawSequence),(long)vertexCount,(__bridge void*)geometry,
                 node.parentNode!=nil?1:0,node.hidden?1:0,material.readsFromDepthBuffer?1:0,material.writesToDepthBuffer?1:0,material.doubleSided?1:0,
                 minZ,maxZ,minX,maxX,minY,maxY,(unsigned long)outerScene.rootNode.childNodes.count);
         }
