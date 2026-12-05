@@ -23,6 +23,14 @@ on:
         options:
           - gpu
           - cpu
+      auto_world:
+        description: 'Skip straight into a generated world, or stay on the title screen'
+        required: false
+        default: 'yes'
+        type: choice
+        options:
+          - yes
+          - no
 
 jobs:
   smoke:
@@ -76,7 +84,13 @@ jobs:
           xcrun simctl install "$UDID" "$APP_PATH"
           # simctl only forwards env vars to the app with the SIMCTL_CHILD_ prefix.
           # No render diagnostics: the run exercises the real path. The probe is gone from the code.
-          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES -MCPEAlphaTest "${{ inputs.alpha_test }}" -MCPEBands "${{ inputs.bands }}" -MCPEVertex "${{ inputs.vertex }}" > logs/app-console.log 2>&1 &
+          # auto_world=no keeps the app on the title screen so the menu background can be inspected.
+          if [ "${{ inputs.auto_world }}" = "no" ]; then
+            WORLD_ARGS=""
+          else
+            WORLD_ARGS="-MCPEAutoWorld YES"
+          fi
+          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp $WORLD_ARGS -MCPEAlphaTest "${{ inputs.alpha_test }}" -MCPEBands "${{ inputs.bands }}" -MCPEVertex "${{ inputs.vertex }}" > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
           xcrun simctl io "$UDID" screenshot logs/watch-world-30s.png || true

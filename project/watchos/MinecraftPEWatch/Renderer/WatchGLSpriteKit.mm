@@ -152,6 +152,11 @@ public:
     double drawSeconds=0;
     // How many draws were served from the geometry cache this frame, and how many had to be built.
     uint64_t cacheHits=0,cacheMisses=0,cacheNoBuffer=0,cacheNoBytes=0,cacheStored=0;
+    // Cost split inside a geometry miss: the per-vertex read/pack loop versus the SceneKit object
+    // creation that follows it. Both are per frame work on the CPU, so they show up as stutter.
+    double packSeconds=0;
+    double scnSeconds=0;
+    uint64_t packedVertices=0;
     // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
     double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
     uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
@@ -455,6 +460,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
+    packSeconds=0;scnSeconds=0;packedVertices=0;
         cacheHits=0;cacheMisses=0;cacheNoBuffer=0;cacheNoBytes=0;cacheStored=0;
         replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
@@ -817,6 +823,12 @@ public:
     // white, and the sky lost its gradient. Here each draw evaluates its own fog, per vertex, with
     // the camera of this frame - so it stays correct while the player walks, which a baked vertex
     // colour could not (the chunk geometry is cached across frames).
+    //
+    // The depth the fog reads is -_geometry.position.z, NOT (mcpModelView * position).z: the packed
+    // positions are already in camera space (projectToCamera puts the real view depth in z), so
+    // applying the model-view again would measure the distance to a point in world space - a few
+    // hundred blocks for anything on screen - which saturates the fog to 1.0 and paints a uniform
+    // veil over the whole frame.
     static NSString* lightingModifier(){
         return @"#pragma arguments\n"
             "float4x4 mcpModelView;\n"
@@ -836,8 +848,8 @@ public:
             "#pragma body\n"
             "{\n"
             "    float4 base = _geometry.color;\n"
-            "    float4 view = mcpModelView * float4(_geometry.position.xyz, 1.0);\n"
             "    if (mcpLighting > 0.5) {\n"
+            "        float4 view = mcpModelView * float4(_geometry.position.xyz, 1.0);\n"
             "        float3 rawNormal = (mcpModelView * float4(_geometry.normal, 0.0)).xyz;\n"
             "        float normalLength = length(rawNormal);\n"
             "        float3 n = normalLength > 0.000001 ? rawNormal / normalLength : float3(0.0, 0.0, 1.0);\n"
@@ -853,7 +865,7 @@ public:
             "        base = float4(clamp(base.rgb * light.rgb, 0.0, 1.0), clamp(base.a, 0.0, 1.0));\n"
             "    }\n"
             "    if (mcpFogMode > 0.5) {\n"
-            "        float depth = max(0.0, -view.z);\n"
+            "        float depth = max(0.0, -_geometry.position.z);\n"
             "        float factor;\n"
             "        if (mcpFogMode < 1.5) {\n"
             "            factor = clamp((depth - mcpFogStart) / max(0.001, mcpFogEnd - mcpFogStart), 0.0, 1.0);\n"
@@ -1031,6 +1043,7 @@ public:
         }
         if(!geometry){
             cacheMisses++;
+            const NSTimeInterval packStarted=NSDate.timeIntervalSinceReferenceDate;
             // Nothing is transformed here: the vertices go to the GPU exactly as GL handed them over.
             std::vector<float> positions,normals,colors,uvs;
             positions.reserve((size_t)count*3);normals.reserve((size_t)count*3);
@@ -1095,6 +1108,10 @@ public:
             vertexCount=(NSInteger)(positions.size()/3);
             if(stageDiagnostics&&!dumpTriggered&&vertexCount>500){dumpTriggered=true;dumpFrames=3;}
             NSData* positionData=[NSData dataWithBytes:positions.data() length:positions.size()*sizeof(float)];
+            // Split the cost: the vertex read/pack loop above versus the SceneKit object churn below.
+            const NSTimeInterval sceneStarted=NSDate.timeIntervalSinceReferenceDate;
+            packSeconds+=sceneStarted-packStarted;
+            packedVertices+=(uint64_t)vertexCount;
             NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
             NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
             NSData* uvData=[NSData dataWithBytes:uvs.data() length:uvs.size()*sizeof(float)];
@@ -1124,6 +1141,7 @@ public:
                 geometryCache[key]=entry;
                 cacheStored++;
             }
+            scnSeconds+=NSDate.timeIntervalSinceReferenceDate-sceneStarted;
 
             if(dumpFrames>0){
                 float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f;
@@ -1573,7 +1591,7 @@ void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
