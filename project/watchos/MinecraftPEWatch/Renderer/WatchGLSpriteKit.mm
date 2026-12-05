@@ -651,12 +651,12 @@ public:
             if(textureIterator->second.wrapT==GL_CLAMP_TO_EDGE)key.textureFlags|=8u;
         }
 
-        // The vertex stage runs on the GPU. The node transform carries the GL model-view rescaled
-        // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
-        Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
-        // The 2D plane sits two units in front of the camera. The product already carries the GUI's
-        // -2000 model-view translation, so the translation is simply replaced, not cancelled.
-        if(orthographic)nodeTransform.m[14]=-std::max(minimumDistance,2.0f);
+        // 2D layers are packed straight into camera space, exactly like the software path, and use
+        // an identity node transform. Their GL coordinates are in a scaled GUI space (for example
+        // 62x74 for a 187x223 screen), and projecting them here avoids depending on how SceneKit
+        // interprets a non-uniform node matrix.
+        Mat4 nodeTransform;
+        if(!orthographic)nodeTransform=cameraRescale(projection,false,tanHalfFov,aspect,minimumDistance)*modelView;
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
 
@@ -687,7 +687,15 @@ public:
             colors.reserve((size_t)count*4);uvs.reserve((size_t)count*2);
             for(int index=0;index<count;index++){
                 CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
-                positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
+                if(orthographic){
+                    // Same mapping as projectToCamera: GUI pixels -> camera space on a shallow plane.
+                    Vec4 clip=projection*Vec4{value.position[0],value.position[1],value.position[2],1};
+                    float depth=clampf(clip.z*0.5f+0.5f,0,1);
+                    float distance=minimumDistance+depth*0.8f;
+                    positions.insert(positions.end(),{clip.x*distance*tanHalfFov*aspect,clip.y*distance*tanHalfFov,-distance});
+                }else{
+                    positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
+                }
                 normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
                 // glColor is the fallback when no colour array is bound, matching the software rasterizer.
                 Vec4 base=colorAttribute.enabled
