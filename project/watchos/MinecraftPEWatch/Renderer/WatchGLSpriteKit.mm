@@ -162,6 +162,7 @@ public:
     std::unordered_map<uint64_t,SCNMaterial*> materialCache;
     double materialSeconds=0;
     double nodeSeconds=0;
+    double preSeconds=0,missExtraSeconds=0,uniformSeconds=0,tailSeconds=0;
     // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
     double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
     uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
@@ -485,6 +486,7 @@ public:
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
     packSeconds=0;scnSeconds=0;packedVertices=0;materialSeconds=0;nodeSeconds=0;
+    preSeconds=0;missExtraSeconds=0;uniformSeconds=0;tailSeconds=0;
         cacheHits=0;cacheMisses=0;cacheNoBuffer=0;cacheNoBytes=0;cacheStored=0;
         replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
@@ -998,6 +1000,7 @@ public:
     }
 
     void drawGpu(GLenum mode,GLint first,GLsizei count,const Mat4& modelView,const Mat4& projection,const Mat4& textureMatrix,bool orthographic,bool darken,float tanHalfFov,float aspect,float minimumDistance){
+        const double tEnter=NSDate.timeIntervalSinceReferenceDate;
         const ResolvedAttribute vertexAttribute=resolveAttribute(vertex,3);
         const ResolvedAttribute texCoordAttribute=resolveAttribute(texCoord,2);
         const ResolvedAttribute normalAttribute=resolveAttribute(normal,3);
@@ -1076,6 +1079,11 @@ public:
         if(!orthographic)nodeTransform=cameraRescale(projection,false,tanHalfFov,aspect,minimumDistance)*modelView;
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
+        // Cost split of the per-draw path: attributes and key, the geometry miss itself, the uniform
+        // writes and the node writes. Together they must add up to drawSeconds.
+        const double tKey=NSDate.timeIntervalSinceReferenceDate;
+        preSeconds+=tKey-tEnter;
+        const double packBefore=packSeconds,scnBefore=scnSeconds,materialBefore=materialSeconds,nodeBefore=nodeSeconds;
 
         // Stream buffers may be re-uploaded every frame; the content hash already tells whether the
         // data changed, so only the buffer's existence matters here.
@@ -1241,6 +1249,8 @@ public:
         }
 
         if(geometry&&!material)material=geometry.materials.firstObject;
+        const double tMiss=NSDate.timeIntervalSinceReferenceDate;
+        missExtraSeconds+=(tMiss-tKey)-((packSeconds-packBefore)+(scnSeconds-scnBefore)+(materialSeconds-materialBefore));
         // The lighting and fog uniforms are per geometry, not per scene, so they are safe to set
         // here - but every set is a key-value-coded write that makes SceneKit rebuild part of its
         // shading state, and there are fifty draws a frame. Only a real change is pushed through.
@@ -1278,6 +1288,8 @@ public:
                 if(cached)cached->fogSignature=fog;
             }
         }
+        const double tNode=NSDate.timeIntervalSinceReferenceDate;
+        uniformSeconds+=tNode-tMiss;
         // Nodes are pooled and reused so SceneKit keeps the geometry resident. The node is hidden at
         // the start of the frame and shown here; the rendering order still encodes the GL layer band.
         SCNNode* node=nil;
@@ -1322,6 +1334,7 @@ public:
         emittedVertices+=(uint64_t)vertexCount;
         if(orthographic)orthographicDraws++;
         drawCalls++;
+        tailSeconds+=NSDate.timeIntervalSinceReferenceDate-tNode;
     }
 
     void draw(GLenum mode,GLint first,GLsizei count){
@@ -1665,7 +1678,7 @@ void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f materialSeconds=%.3f nodeSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds,g->materialSeconds,g->nodeSeconds);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f materialSeconds=%.3f nodeSeconds=%.3f preSeconds=%.3f missExtraSeconds=%.3f uniformSeconds=%.3f tailSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds,g->materialSeconds,g->nodeSeconds,g->preSeconds,g->missExtraSeconds,g->uniformSeconds,g->tailSeconds);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
