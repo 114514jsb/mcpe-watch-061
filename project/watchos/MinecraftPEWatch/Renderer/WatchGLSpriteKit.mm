@@ -157,6 +157,11 @@ public:
     double packSeconds=0;
     double scnSeconds=0;
     uint64_t packedVertices=0;
+    // Materials are keyed on the fixed-function state, so a steady frame reuses them instead of
+    // making SceneKit bind a fresh program twelve times a frame.
+    std::unordered_map<uint64_t,SCNMaterial*> materialCache;
+    double materialSeconds=0;
+    double nodeSeconds=0;
     // The rest of the GL emulation: display-list replay, texture uploads and buffer copies.
     double replaySeconds=0,uploadSeconds=0,bufferSeconds=0;
     uint64_t replayCalls=0,uploadCalls=0,bufferCalls=0;
@@ -223,6 +228,11 @@ public:
     // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
     // host only has to re-render it. A node is hidden at the start of a frame and shown when drawn.
     std::vector<SCNNode*> nodePool;
+    // Mirror of what each pooled node currently holds. Reading it back from SceneKit is a property
+    // call per draw, and a setter invalidates part of the render list, so the comparison is done
+    // here instead. geometry is only ever compared, never dereferenced.
+    struct NodeState{SCNGeometry* geometry=nullptr;SCNMatrix4 transform{};NSInteger order=NSIntegerMin;bool hidden=true;};
+    std::vector<NodeState> nodeStates;
     size_t nodeCursor=0;
     // One SCNTransaction per frame, so the host never renders a half-updated scene.
     bool transactionOpen=false;
@@ -460,7 +470,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
-    packSeconds=0;scnSeconds=0;packedVertices=0;
+    packSeconds=0;scnSeconds=0;packedVertices=0;materialSeconds=0;nodeSeconds=0;
         cacheHits=0;cacheMisses=0;cacheNoBuffer=0;cacheNoBytes=0;cacheStored=0;
         replaySeconds=0;uploadSeconds=0;bufferSeconds=0;replayCalls=0;uploadCalls=0;bufferCalls=0;
         if(dumpFrames>0)dumpFrames--;
@@ -502,7 +512,8 @@ public:
     void finishFrame(){
         for(size_t index=nodeCursor;index<nodePool.size();index++){
             SCNNode* node=nodePool[index];
-            if(!node.hidden)node.hidden=YES;
+            if(!nodeStates[index].hidden)node.hidden=YES;
+            nodeStates[index].hidden=true;
         }
         if(transactionOpen){
             [SCNTransaction commit];
@@ -665,6 +676,45 @@ public:
         return darkenTexture;
     }
 
+    // A material carries the whole fixed-function state: texture, filters, wrap, blend, depth and
+    // culling. Building one per draw made SceneKit resolve a program binding twelve times a frame
+    // for the stream draws alone, which is pure CPU. The same state keeps the same material.
+    uint64_t materialSignature(bool hasTexture,bool orthographic,bool darken,bool overlay){
+        uint64_t hash=1469598103934665603ull;
+        auto mix=[&hash](uint64_t value){hash=(hash^value)*1099511628211ull;};
+        mix(hasTexture?1:0);mix((uint64_t)boundTexture);mix(currentTextureVersion);
+        mix(orthographic?1:0);mix(darken?1:0);mix(overlay?1:0);
+        mix((uint64_t)(clampf(currentColor.x,0,1)*255));mix((uint64_t)(clampf(currentColor.y,0,1)*255));
+        mix((uint64_t)(clampf(currentColor.z,0,1)*255));mix((uint64_t)(clampf(currentColor.w,0,1)*255));
+        mix(caps[GL_BLEND]?1:0);mix((uint64_t)blendSrc);mix((uint64_t)blendDst);
+        mix(caps[GL_DEPTH_TEST]?1:0);mix((uint64_t)depthFunc);mix(depthMask?1:0);
+        mix(caps[GL_CULL_FACE]?1:0);mix((uint64_t)cullFace);
+        mix(caps[GL_ALPHA_TEST]?1:0);mix((uint64_t)alphaFunc);mix((uint64_t)(alphaRef*255));
+        mix((uint64_t)(colorMask[0]?1:0)|(uint64_t)(colorMask[1]?2:0)|(uint64_t)(colorMask[2]?4:0)|(uint64_t)(colorMask[3]?8:0));
+        mix((uint64_t)layerCount);
+        if(hasTexture){
+            auto iterator=textures.find(boundTexture);
+            if(iterator!=textures.end()){
+                mix((uint64_t)iterator->second.magFilter);mix((uint64_t)iterator->second.minFilter);
+                mix((uint64_t)iterator->second.wrapS);mix((uint64_t)iterator->second.wrapT);
+                mix((uint64_t)iterator->second.alphaSignature);
+            }
+        }
+        return hash;
+    }
+    SCNMaterial* cachedMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken){
+        const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
+        const uint64_t signature=materialSignature(hasTexture,orthographic,darken,overlay);
+        auto iterator=materialCache.find(signature);
+        if(iterator!=materialCache.end())return iterator->second;
+        materialSeconds-=NSDate.timeIntervalSinceReferenceDate;
+        SCNMaterial* created=makeMaterial(hasTexture,texture,orthographic,darken);
+        materialSeconds+=NSDate.timeIntervalSinceReferenceDate;
+        if(materialCache.size()>128)materialCache.clear();
+        materialCache[signature]=created;
+        return created;
+    }
+
     SCNMaterial* makeMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken){
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
@@ -744,7 +794,11 @@ public:
         // leaves, plants and glass. The test is baked into the texture instead: clear pixels are
         // dropped, kept pixels are made fully opaque. That needs no shader at all, so the draw also
         // takes the fast path through SceneKit.
-        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay;
+        bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay&&!orthographic;
+        // 2D sprites are exempt. The alpha test is a world-space cut-out rule for leaves, plants and
+        // glass; applying it to the HUD binarised the half transparent control pad, the movement
+        // arrows and the jump button into opaque grey tiles. In 2D the ordinary alpha blend already
+        // does what glAlphaFunc would have discarded.
         if(cutout&&texture){
             SKTexture* masked=cutoutTexture(*texture,alphaRef);
             if(masked)material.diffuse.contents=masked;
@@ -1125,7 +1179,7 @@ public:
             geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
             // SceneKit derives the bounding volume from the vertex data. An artificial +-100000 box
             // made every node intersect the whole frustum, which confused culling and depth sorting.
-            material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
+            material=cachedMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
             geometry.materials=@[material];
             // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
             // water pass - already have their colour in the vertex source, and a geometry modifier
@@ -1219,16 +1273,21 @@ public:
             node.castsShadow=NO;
             [outerScene.rootNode addChildNode:node];
             nodePool.push_back(node);
+            nodeStates.push_back(NodeState{});
         }
+        NodeState& state=nodeStates[nodeCursor];
         nodeCursor++;
         // Every assignment makes SceneKit rebuild part of its render list, and most frames reuse the
-        // same node with the same geometry. Only real changes are pushed through.
-        if(node.geometry!=geometry)node.geometry=geometry;
-        SCNMatrix4 currentTransform=node.transform;
-        if(std::memcmp(&currentTransform,&transform,sizeof(transform))!=0)node.transform=transform;
-        if(node.hidden)node.hidden=NO;
+        // same node with the same geometry. Only real changes are pushed through, and the comparison
+        // happens against our own copy: reading a property back from SceneKit costs a call per draw
+        // and fifty draws a frame is where the stutter came from.
+        nodeSeconds-=NSDate.timeIntervalSinceReferenceDate;
+        if(state.geometry!=geometry){node.geometry=geometry;state.geometry=geometry;}
+        if(std::memcmp(&state.transform,&transform,sizeof(transform))!=0){node.transform=transform;state.transform=transform;}
+        if(state.hidden){node.hidden=NO;state.hidden=false;}
         NSInteger order=layerCount*100000+drawSequence++;
-        if(node.renderingOrder!=order)node.renderingOrder=order;
+        if(state.order!=order){node.renderingOrder=order;state.order=order;}
+        nodeSeconds+=NSDate.timeIntervalSinceReferenceDate;
         if(orthographic&&stageDiagnostics&&!orthoLogged){
             orthoLogged=true;
             float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
@@ -1591,7 +1650,7 @@ void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f materialSeconds=%.3f nodeSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds,g->materialSeconds,g->nodeSeconds);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
