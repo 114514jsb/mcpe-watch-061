@@ -92,6 +92,8 @@ public:
     const char* currentStage="unknown";
     // 1 discards cut-out texels with a fragment shader modifier, 0 blends them away.
     int alphaTestMode=1;
+    // Bit per GL layer, so a single band can be isolated to find out what it draws.
+    int bandMask=7;
     bool stageDiagnostics=false;
     Vec4 currentColor{1,1,1,1},currentNormal{0,0,1,0},fogColor{0,0,0,1},globalAmbient{.2f,.2f,.2f,1},clearColorValue{0,0,0,1};
     float fogStart=0,fogEnd=1,fogDensity=1,clearDepthValue=1;
@@ -340,6 +342,7 @@ public:
         if(count<=0||(!vertex.pointer&&!vertex.buffer))return;
         NSTimeInterval drawStarted=NSDate.timeIntervalSinceReferenceDate;
         ensureLayer();
+        if(layerCount<1||layerCount>8||!(bandMask&(1<<(layerCount-1))))return;
         const Mat4& modelView=modelViewStack.back();
         const Mat4& textureMatrix=textureStack.back();
         const Mat4& projection=projectionStack.back();
@@ -502,11 +505,12 @@ public:
         geometry.materials=@[material];
         if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
         if(dumpFrames>0)
-            NSLog(@"MCPE_DUMP frame=%llu prevStage=%s order=%ld mode=0x%x count=%d vertices=%ld ortho=%d near=%.3f far=%.3f widestNdc=%.2f beforeNear=%d depthWrite=%d depthRead=%d cull=%d doubleSided=%d blend=%ld texture=%d fog=%d proj=[%.4f %.4f %.4f %.4f %.4f] mv=[%.3f %.3f %.3f]",
+            NSLog(@"MCPE_DUMP frame=%llu prevStage=%s order=%ld mode=0x%x count=%d vertices=%ld ortho=%d near=%.3f far=%.3f widestNdc=%.2f beforeNear=%d depthWrite=%d depthRead=%d cull=%d doubleSided=%d blend=%ld texture=%d fog=%d fogMode=0x%x fogStart=%.1f fogEnd=%.1f fogDensity=%.3f proj=[%.4f %.4f %.4f %.4f %.4f] mv=[%.3f %.3f %.3f]",
                 (unsigned long long)diagnosticFrame,currentStage,(long)(layerCount*100000+drawSequence),mode,count,(long)vertexCount,orthographic?1:0,
                 nearestDepth,farthestDepth,widestNdc,verticesBeforeNear,
                 material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,
                 material.cullMode==SCNCullModeFront?1:0,material.doubleSided?1:0,(long)material.blendMode,hasTexture?1:0,caps[GL_FOG]?1:0,
+                fogMode,fogStart,fogEnd,fogDensity,
                 projection.m[0],projection.m[5],projection.m[10],projection.m[14],projection.m[11],
                 modelView.m[12],modelView.m[13],modelView.m[14]);
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
@@ -588,6 +592,7 @@ int WatchGLHeight(void){return g?g->height:0;}
 uint64_t WatchGLInvalidVertexReads(void){return g?g->invalidVertexReads:0;}
 void WatchGLSetStageDiagnostics(int enabled){if(g)g->stageDiagnostics=enabled!=0;}
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
+void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
 void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}

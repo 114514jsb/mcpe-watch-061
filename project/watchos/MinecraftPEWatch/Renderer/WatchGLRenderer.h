@@ -27,6 +27,9 @@ void WatchGLSetStageDiagnostics(int enabled);
 void WatchGLStage(const char* stage);
 // 1 discards cut-out texels with a fragment shader modifier, 0 blends them away instead.
 void WatchGLSetAlphaTestMode(int mode);
+// Bit per GL layer: bit 0 is the world, bit 1 the layer drawn after the first depth clear, and
+// so on. Used to isolate a single band.
+void WatchGLSetBandMask(int mask);
 
 #ifdef __cplusplus
 }

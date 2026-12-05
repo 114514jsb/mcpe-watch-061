@@ -68,6 +68,17 @@ struct EngineState {
     NSString* alphaMode = (alphaIndex != NSNotFound && alphaIndex + 1 < arguments.count) ? arguments[alphaIndex + 1] : @"modifier";
     WatchGLSetAlphaTestMode([alphaMode isEqualToString:@"blend"] ? 0 : 1);
     NSLog(@"MCPE_RENDER alphaTest=%@", alphaMode);
+    NSUInteger bandIndex = [arguments indexOfObject:@"-MCPEBands"];
+    NSString* bandList = (bandIndex != NSNotFound && bandIndex + 1 < arguments.count) ? arguments[bandIndex + 1] : @"all";
+    int bandMask = 0;
+    if ([bandList isEqualToString:@"all"]) bandMask = 0xFF;
+    else {
+        if ([bandList containsString:@"world"]) bandMask |= 1;
+        if ([bandList containsString:@"hand"]) bandMask |= 2;
+        if ([bandList containsString:@"hud"]) bandMask |= 4;
+    }
+    WatchGLSetBandMask(bandMask);
+    NSLog(@"MCPE_RENDER bands=%@ mask=%d", bandList, bandMask);
     if (autoWorld) {
         WatchGLSetStageDiagnostics(1);
         _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
