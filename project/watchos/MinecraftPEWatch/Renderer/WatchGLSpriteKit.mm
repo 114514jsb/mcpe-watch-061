@@ -564,6 +564,12 @@ public:
         if(cutout&&texture){
             SKTexture* masked=cutoutTexture(*texture,alphaRef);
             if(masked)material.diffuse.contents=masked;
+            // The cut-out pass is drawn with blending off in GL, which SceneKit expresses as
+            // SCNBlendModeReplace - and replace writes the texel's colour no matter what its alpha
+            // is, so every dropped texel of a sprite came out as the black it stores in its
+            // transparent area. Alpha blending is what makes alpha 0 write nothing, which is the
+            // discard GL gets from glAlphaFunc; opaque texels are unaffected.
+            material.blendMode=SCNBlendModeAlpha;
         }
         return material;
     }
