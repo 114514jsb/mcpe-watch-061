@@ -244,6 +244,11 @@ public:
         CGBitmapInfo bitmapInfo=(CGBitmapInfo)kCGImageAlphaLast|(CGBitmapInfo)kCGBitmapByteOrder32Big;
         CGImageRef image=CGImageCreate(w,h,8,32,(size_t)w*4,space,bitmapInfo,provider,nullptr,false,kCGRenderingIntentDefault);
         SKTexture* result=image?[SKTexture textureWithCGImage:image]:nil;
+        // A texture created from a CGImage carries no mip chain, and the material's mipFilter alone
+        // cannot sample one: the texture has to ask for it. Without this the 256x256 atlas is point
+        // sampled at every distance, which is the shimmering moire on the sand and the speckled
+        // leaves.
+        if(result&&w>=64&&h>=64&&(w&(w-1))==0&&(h&(h-1))==0)result.usesMipmaps=YES;
         if(image)CGImageRelease(image);
         if(provider)CGDataProviderRelease(provider);
         if(space)CGColorSpaceRelease(space);
