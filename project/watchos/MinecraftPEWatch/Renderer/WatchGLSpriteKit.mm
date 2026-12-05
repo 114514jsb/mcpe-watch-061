@@ -248,7 +248,38 @@ public:
             binary[index+2]=texture.pixels[index+2];
             binary[index+3]=255;
         }
-        texture.cutout=makeTexture(texture.width,texture.height,binary);
+        // The atlas samples with GL_LINEAR, so the texel just outside a sprite is averaged into the
+        // edge pixels. In these atlases that outside texel is stored as black, which is why every
+        // leaf and plant got a black rim. The colour of a dropped texel is therefore filled in from
+        // its opaque neighbours (the usual alpha bleed), so the filter has the sprite's own colour to
+        // interpolate and the silhouette stays clean. Alpha stays 0, so the texel is still cut away.
+        const int w=texture.width,h=texture.height;
+        std::vector<uint8_t> filled=binary;
+        for(int y=0;y<h;y++)for(int x=0;x<w;x++){
+            size_t index=((size_t)y*w+x)*4;
+            if(binary[index+3])continue;
+            int red=0,green=0,blue=0,count=0;
+            const int ox[4]={-1,1,0,0},oy[4]={0,0,-1,1};
+            for(int neighbour=0;neighbour<4;neighbour++){
+                int nx=x+ox[neighbour],ny=y+oy[neighbour];
+                if(nx<0||ny<0||nx>=w||ny>=h)continue;
+                size_t other=((size_t)ny*w+nx)*4;
+                if(!binary[other+3])continue;
+                red+=binary[other];green+=binary[other+1];blue+=binary[other+2];count++;
+            }
+            if(!count)continue;
+            filled[index]=(uint8_t)(red/count);
+            filled[index+1]=(uint8_t)(green/count);
+            filled[index+2]=(uint8_t)(blue/count);
+            filled[index+3]=0;
+        }
+        binary.swap(filled);
+        if(stageDiagnostics){
+            size_t kept=0;
+            for(size_t index=3;index<binary.size();index+=4)if(binary[index])kept++;
+            NSLog(@"MCPE_CUTOUT texture=%dx%d reference=%.3f keep=%lu drop=%lu",w,h,reference,(unsigned long)kept,(unsigned long)(binary.size()/4-kept));
+        }
+        texture.cutout=makeTexture(w,h,binary);
         texture.cutoutVersion=texture.version;
         texture.cutoutReference=reference;
         return texture.cutout?texture.cutout:texture.texture;
