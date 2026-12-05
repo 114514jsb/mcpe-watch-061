@@ -1,6 +1,5 @@
 #import <SpriteKit/SpriteKit.h>
 #import <SceneKit/SceneKit.h>
-#import <QuartzCore/QuartzCore.h>
 #import <Foundation/Foundation.h>
 #include "WatchGLRenderer.h"
 #include <GLES/gl.h>
@@ -568,11 +567,11 @@ public:
         // into the host camera's frustum, and the modifier evaluates the fixed-function lighting.
         geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
         Mat4 nodeTransform=cameraRescale(projection,orthographic,tanHalfFov,aspect,minimumDistance)*modelView;
-        // A float4x4 uniform is bound from an NSValue holding a CATransform3D, which has the same
-        // column-major layout as the GL matrix.
-        CATransform3D transform;
+        // A float4x4 uniform is bound from an NSValue. CATransform3D is what Apple's table names,
+        // but it is unavailable on watchOS; SCNMatrix4 has the same column-major layout.
+        SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
-        [geometry setValue:[NSValue valueWithCATransform3D:transform] forKey:@"mcpModelView"];
+        [geometry setValue:[NSValue valueWithSCNMatrix4:transform] forKey:@"mcpModelView"];
         [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(globalAmbient.x,globalAmbient.y,globalAmbient.z,globalAmbient.w)] forKey:@"mcpAmbient"];
         const bool light0Enabled=caps[GL_LIGHT0],light1Enabled=caps[GL_LIGHT1];
         for(int index=0;index<2;index++){
@@ -590,9 +589,7 @@ public:
         [geometry setValue:@(caps[GL_LIGHTING]?1.0f:0.0f) forKey:@"mcpLighting"];
 
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
-        SCNMatrix4 nodeMatrix;
-        std::memcpy(&nodeMatrix,&transform,sizeof(nodeMatrix));
-        node.transform=nodeMatrix;
+        node.transform=transform;
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
         // the depth clears the game issues between passes.
         node.renderingOrder=layerCount*100000+drawSequence++;
