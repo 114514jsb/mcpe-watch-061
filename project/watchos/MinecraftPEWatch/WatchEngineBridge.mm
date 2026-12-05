@@ -79,6 +79,10 @@ struct EngineState {
     }
     WatchGLSetBandMask(bandMask);
     NSLog(@"MCPE_RENDER bands=%@ mask=%d", bandList, bandMask);
+    NSUInteger vertexIndex = [arguments indexOfObject:@"-MCPEVertex"];
+    NSString* vertexMode = (vertexIndex != NSNotFound && vertexIndex + 1 < arguments.count) ? arguments[vertexIndex + 1] : @"gpu";
+    WatchGLSetVertexMode([vertexMode isEqualToString:@"cpu"] ? 0 : 1);
+    NSLog(@"MCPE_RENDER vertex=%@", vertexMode);
     if (autoWorld) {
         WatchGLSetStageDiagnostics(1);
         _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);

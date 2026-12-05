@@ -27,6 +27,10 @@ void WatchGLSetStageDiagnostics(int enabled);
 void WatchGLStage(const char* stage);
 // 1 discards cut-out texels with a fragment shader modifier, 0 blends them away instead.
 void WatchGLSetAlphaTestMode(int mode);
+// 0 transforms, clips and lights every vertex on the CPU, 1 hands the whole vertex stage to the
+// GPU: SceneKit receives the GL matrices and does the transform, near-plane clipping, lighting
+// and rasterisation itself.
+void WatchGLSetVertexMode(int mode);
 // Bit per GL layer: bit 0 is the world, bit 1 the layer drawn after the first depth clear, and
 // so on. Used to isolate a single band.
 void WatchGLSetBandMask(int mask);

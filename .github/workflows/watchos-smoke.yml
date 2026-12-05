@@ -15,6 +15,14 @@ on:
         description: 'Which GL layers to draw: all, world, hand, hud or a combination like world+hud'
         required: false
         default: 'all'
+      vertex:
+        description: 'Where the vertex stage runs: gpu hands the GL matrices to SceneKit, cpu does it in C++'
+        required: false
+        default: 'gpu'
+        type: choice
+        options:
+          - gpu
+          - cpu
 
 jobs:
   smoke:
@@ -68,7 +76,7 @@ jobs:
           xcrun simctl install "$UDID" "$APP_PATH"
           # simctl only forwards env vars to the app with the SIMCTL_CHILD_ prefix.
           # No render diagnostics: the run exercises the real path. The probe is gone from the code.
-          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES -MCPEAlphaTest "${{ inputs.alpha_test }}" -MCPEBands "${{ inputs.bands }}" > logs/app-console.log 2>&1 &
+          xcrun simctl launch --console-pty "$UDID" com.mcpe.watch061.watchkitapp -MCPEAutoWorld YES -MCPEAlphaTest "${{ inputs.alpha_test }}" -MCPEBands "${{ inputs.bands }}" -MCPEVertex "${{ inputs.vertex }}" > logs/app-console.log 2>&1 &
           APP_PID=$!
           sleep 30
           xcrun simctl io "$UDID" screenshot logs/watch-world-30s.png || true
@@ -123,7 +131,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MCPEWatch-simulator-diagnostics-${{ inputs.bands }}-${{ inputs.alpha_test }}
+          name: MCPEWatch-simulator-diagnostics-${{ inputs.bands }}-${{ inputs.alpha_test }}-${{ inputs.vertex }}
           if-no-files-found: ignore
           retention-days: 14
           path: |
