@@ -442,7 +442,9 @@ public:
             // A 2D layer has no meaningful depth, so every vertex sits on one plane just beyond the
             // near plane and is drawn in submission order. A depth clear between GL layers cannot
             // be reproduced inside a single SceneKit pass, so the layers are separated by order.
-            result.m[2]=0;result.m[6]=0;result.m[10]=0;result.m[14]=-minimumDistance;
+            // The z scale is tiny rather than zero: a singular transform cannot be inverted, and
+            // SceneKit drops geometry whose transform it cannot invert.
+            result.m[2]=0;result.m[6]=0;result.m[10]=1.0e-6f;result.m[14]=-minimumDistance;
         }else{
             // The real view depth is kept, so SceneKit's depth buffer and fog see what GL saw.
             result.m[2]=0;result.m[6]=0;result.m[10]=1;result.m[14]=0;
@@ -470,14 +472,18 @@ public:
             "    float4 base = _geometry.color;\n"
             "    if (mcpLighting > 0.5) {\n"
             "        float4 view = mcpModelView * float4(_geometry.position.xyz, 1.0);\n"
-            "        float3 n = normalize((mcpModelView * float4(_geometry.normal, 0.0)).xyz);\n"
+            "        float3 rawNormal = (mcpModelView * float4(_geometry.normal, 0.0)).xyz;\n"
+            "        float normalLength = length(rawNormal);\n"
+            "        float3 n = normalLength > 0.000001 ? rawNormal / normalLength : float3(0.0, 0.0, 1.0);\n"
             "        float4 light = mcpAmbient;\n"
             "        float4 d0 = mcpLightPosition0;\n"
             "        if (d0.w != 0.0) d0 = float4(d0.xyz - view.xyz, 0.0);\n"
-            "        light += mcpLightAmbient0 + mcpLightDiffuse0 * max(0.0, dot(n, normalize(d0).xyz));\n"
+            "        float length0 = length(d0.xyz);\n"
+            "        if (length0 > 0.000001) light += mcpLightAmbient0 + mcpLightDiffuse0 * max(0.0, dot(n, d0.xyz / length0));\n"
             "        float4 d1 = mcpLightPosition1;\n"
             "        if (d1.w != 0.0) d1 = float4(d1.xyz - view.xyz, 0.0);\n"
-            "        light += mcpLightAmbient1 + mcpLightDiffuse1 * max(0.0, dot(n, normalize(d1).xyz));\n"
+            "        float length1 = length(d1.xyz);\n"
+            "        if (length1 > 0.000001) light += mcpLightAmbient1 + mcpLightDiffuse1 * max(0.0, dot(n, d1.xyz / length1));\n"
             "        base = float4(clamp(base.rgb * light.rgb, 0.0, 1.0), clamp(base.a, 0.0, 1.0));\n"
             "    }\n"
             "    _geometry.color = base;\n"
