@@ -55,6 +55,17 @@ static Vec4 operator*(const Vec4& a,const Vec4& b){return{a.x*b.x,a.y*b.y,a.z*b.
 static Vec4 operator*(const Vec4& a,float b){return{a.x*b,a.y*b,a.z*b,a.w*b};}
 
 struct PointerState{GLint size=3;GLenum type=GL_FLOAT;GLsizei stride=0;const void* pointer=nullptr;GLuint buffer=0;bool enabled=false;};
+// An attribute resolved once per draw, so the per-vertex path does no map lookups.
+struct ResolvedAttribute{
+    const uint8_t* pointer=nullptr;
+    const uint8_t* bufferData=nullptr;
+    size_t bufferSize=0;
+    GLsizei stride=0;
+    GLenum type=GL_FLOAT;
+    int components=0;
+    bool enabled=false;
+    bool bufferBacked=false;
+};
 struct TextureState{
     int width=0,height=0;
     std::vector<uint8_t> pixels;
@@ -67,7 +78,7 @@ struct DisplayList{std::vector<std::function<void()>> commands;};
 struct CPUVertex{float position[3]={};float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
 // A vertex after the model-view transform, carrying everything the CPU has to interpolate when
 // it clips the primitive against the near plane.
-struct ClipVertex{Vec4 view;float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
+struct ClipVertex{Vec4 view;Vec4 clip;float normal[3]={};float color[4]={1,1,1,1};float uv[2]={};};
 
 class Context{
 public:
@@ -233,15 +244,42 @@ public:
         return result;
     }
 
+    ResolvedAttribute resolveAttribute(const PointerState& state,int components){
+        ResolvedAttribute result;
+        result.enabled=state.enabled;
+        result.type=state.type;
+        result.components=components;
+        result.stride=state.stride?state.stride:components*componentSize(state.type);
+        result.pointer=(const uint8_t*)state.pointer;
+        result.bufferBacked=state.buffer!=0;
+        if(result.bufferBacked){
+            auto iterator=buffers.find(state.buffer);
+            if(iterator!=buffers.end()){
+                result.bufferData=iterator->second.bytes.data();
+                result.bufferSize=iterator->second.bytes.size();
+            }
+        }
+        return result;
+    }
+    const uint8_t* bytesForResolved(const ResolvedAttribute& attribute,GLint index,GLsizei dataSize){
+        size_t offset=(size_t)(intptr_t)attribute.pointer+(size_t)index*(size_t)attribute.stride;
+        if(attribute.bufferBacked){
+            if(offset+(size_t)dataSize>attribute.bufferSize){invalidVertexReads++;return nullptr;}
+            return attribute.bufferData+offset;
+        }
+        if(!attribute.pointer)return nullptr;
+        return attribute.pointer+(size_t)index*(size_t)attribute.stride;
+    }
+
     // OpenGL ES 1 fixed-function lighting is evaluated per vertex, so it is baked on the CPU
     // exactly like the software rasterizer did, instead of needing a custom vertex shader.
     // Not const: caps[] uses operator[], which would insert into the map.
-    Vec4 litColor(const Vec4& base,const Vec4& viewPosition,const Vec4& normal){
-        if(!caps[GL_LIGHTING])return base;
+    Vec4 litColor(const Vec4& base,const Vec4& viewPosition,const Vec4& normal,bool lightingEnabled,bool light0Enabled,bool light1Enabled){
+        if(!lightingEnabled)return base;
         Vec4 n=normalized3(modelViewStack.back()*normal);
         Vec4 light=globalAmbient;
         for(int index=0;index<2;index++){
-            if(!caps[GL_LIGHT0+index])continue;
+            if(index==0?!light0Enabled:!light1Enabled)continue;
             Vec4 direction=lights[index].position;
             if(direction.w!=0)direction={direction.x-viewPosition.x,direction.y-viewPosition.y,direction.z-viewPosition.z,0};
             direction=normalized3(direction);
@@ -357,20 +395,20 @@ public:
         return material;
     }
 
-    CPUVertex vertexAt(GLint index){
+    CPUVertex vertexAt(GLint index,const ResolvedAttribute& vertexAttribute,const ResolvedAttribute& texCoordAttribute,const ResolvedAttribute& colorAttribute,const ResolvedAttribute& normalAttribute){
         CPUVertex result;
         result.normal[0]=currentNormal.x;result.normal[1]=currentNormal.y;result.normal[2]=currentNormal.z;
         result.color[0]=currentColor.x;result.color[1]=currentColor.y;result.color[2]=currentColor.z;result.color[3]=currentColor.w;
-        auto read=[&](const PointerState& state,GLint item,int components,float* output,bool normalized){
-            const uint8_t* bytes=bytesFor(state,item,components*componentSize(state.type));
-            int componentBytes=componentSize(state.type);
+        auto read=[&](const ResolvedAttribute& attribute,int components,float* output,bool normalized){
+            int componentBytes=componentSize(attribute.type);
+            const uint8_t* bytes=bytesForResolved(attribute,index,components*componentBytes);
             for(int componentIndex=0;componentIndex<components;componentIndex++)
-                output[componentIndex]=component(bytes?bytes+componentIndex*componentBytes:nullptr,state.type,normalized);
+                output[componentIndex]=component(bytes?bytes+componentIndex*componentBytes:nullptr,attribute.type,normalized);
         };
-        read(vertex,index,3,result.position,false);
-        if(texCoord.enabled)read(texCoord,index,2,result.uv,false);
-        if(normal.enabled)read(normal,index,3,result.normal,false);
-        if(color.enabled){float values[4]={1,1,1,1};read(color,index,std::min(4,color.size),values,true);std::memcpy(result.color,values,sizeof(values));}
+        read(vertexAttribute,3,result.position,false);
+        if(texCoordAttribute.enabled)read(texCoordAttribute,2,result.uv,false);
+        if(normalAttribute.enabled)read(normalAttribute,3,result.normal,false);
+        if(colorAttribute.enabled){float values[4]={1,1,1,1};read(colorAttribute,colorAttribute.components,values,true);std::memcpy(result.color,values,sizeof(values));}
         return result;
     }
     void draw(GLenum mode,GLint first,GLsizei count){
@@ -399,22 +437,37 @@ public:
 
         sourceVertices.clear();
         sourceVertices.reserve(count);
+        // Everything the per-vertex loop needs is resolved once per draw.
+        const ResolvedAttribute vertexAttribute=resolveAttribute(vertex,3);
+        const ResolvedAttribute texCoordAttribute=resolveAttribute(texCoord,2);
+        const ResolvedAttribute normalAttribute=resolveAttribute(normal,3);
+        const ResolvedAttribute colorAttribute=resolveAttribute(color,std::min(4,color.size));
+        const bool lightingEnabled=caps[GL_LIGHTING];
+        const bool light0Enabled=caps[GL_LIGHT0];
+        const bool light1Enabled=caps[GL_LIGHT1];
+        // One matrix product instead of one per vertex: the clip position is what the projection
+        // and the near-plane test both need.
+        const Mat4 modelViewProjection=projection*modelView;
+        float lowestColorAlpha=1.0f,highestColorAlpha=0.0f;
         for(int index=0;index<count;index++){
-            CPUVertex value=vertexAt(first+index);
+            CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
             ClipVertex out;
             // View space first, so lighting and fog see the same positions GL would.
             out.view=modelView*Vec4{value.position[0],value.position[1],value.position[2],1};
+            out.clip=modelViewProjection*Vec4{value.position[0],value.position[1],value.position[2],1};
             // glColor is the fallback when no colour array is bound, matching the software rasterizer.
-            Vec4 base=color.enabled
+            Vec4 base=colorAttribute.enabled
                 ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
                 :currentColor;
             // Named vertexNormal to avoid shadowing the `normal` PointerState member.
-            Vec4 vertexNormal=normal.enabled
+            Vec4 vertexNormal=normalAttribute.enabled
                 ?Vec4{value.normal[0],value.normal[1],value.normal[2],0}
                 :currentNormal;
-            Vec4 lit=litColor(base,out.view,vertexNormal);
+            Vec4 lit=litColor(base,out.view,vertexNormal,lightingEnabled,light0Enabled,light1Enabled);
             out.color[0]=lit.x;out.color[1]=lit.y;out.color[2]=lit.z;out.color[3]=lit.w;
             if(darken){out.color[0]=out.color[1]=out.color[2]=out.color[3]=1;}
+            lowestColorAlpha=std::min(lowestColorAlpha,out.color[3]);
+            highestColorAlpha=std::max(highestColorAlpha,out.color[3]);
             out.normal[0]=value.normal[0];out.normal[1]=value.normal[1];out.normal[2]=value.normal[2];
             // Apply the texture matrix on the CPU; no shader needed for it.
             Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
@@ -424,6 +477,8 @@ public:
 
         std::vector<float> positions,normals,colors,uvs;
         std::vector<uint32_t> indices;
+        positions.reserve(count*3);normals.reserve(count*3);colors.reserve(count*4);uvs.reserve(count*2);
+        indices.reserve(count);
         enum PrimitiveKind{kPolygon,kSegment,kPoint};
         SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
         float nearestDepth=1e30f,farthestDepth=-1e30f,widestNdc=0;
@@ -435,10 +490,7 @@ public:
         // view position, so it works for both perspective and orthographic projections.
         // The small bias keeps geometry that sits exactly on the near plane - the 2D GUI is
         // translated onto it on purpose - from being discarded by rounding.
-        auto nearDistance=[&](const ClipVertex& value)->float{
-            Vec4 clip=projection*value.view;
-            return clip.z+clip.w+0.0001f;
-        };
+        auto nearDistance=[](const ClipVertex& value)->float{return value.clip.z+value.clip.w+0.0001f;};
         auto emit=[&](const int* order,int orderCount,PrimitiveKind kind){
             clippedVertices.clear();
             if(kind==kPoint){
@@ -456,8 +508,11 @@ public:
                     const ClipVertex& next=sourceVertices[order[(index+1)%orderCount]];
                     float distanceCurrent=nearDistance(current),distanceNext=nearDistance(next);
                     if(distanceCurrent>=0)clippedVertices.push_back(current);
-                    if((distanceCurrent>=0)!=(distanceNext>=0))
-                        clippedVertices.push_back(lerpVertex(current,next,distanceCurrent/(distanceCurrent-distanceNext)));
+                    if((distanceCurrent>=0)!=(distanceNext>=0)){
+                        ClipVertex crossing=lerpVertex(current,next,distanceCurrent/(distanceCurrent-distanceNext));
+                        crossing.clip=projection*crossing.view;
+                        clippedVertices.push_back(crossing);
+                    }
                 }
                 if(clippedVertices.size()<3)clippedVertices.clear();
             }
@@ -465,7 +520,7 @@ public:
             if(clippedVertices.size()!=(size_t)orderCount)clippedPrimitives++;
             uint32_t base=(uint32_t)(positions.size()/3);
             for(const ClipVertex& value:clippedVertices){
-                Vec4 clip=projection*value.view;
+                const Vec4& clip=value.clip;
                 float inverse=clip.w>0.000001f?1.0f/clip.w:0.0f;
                 widestNdc=std::max(widestNdc,std::max(std::fabs(clip.x*inverse),std::fabs(clip.y*inverse)));
                 nearestDepth=std::min(nearestDepth,-value.view.z);
@@ -543,15 +598,26 @@ public:
         SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
         geometry.materials=@[material];
         if(stageDiagnostics&&!dumpTriggered&&vertexCount>2000){dumpTriggered=true;dumpFrames=3;}
-        if(dumpFrames>0)
-            NSLog(@"MCPE_DUMP frame=%llu prevStage=%s order=%ld mode=0x%x count=%d vertices=%ld ortho=%d near=%.3f far=%.3f widestNdc=%.2f beforeNear=%d depthWrite=%d depthRead=%d cull=%d doubleSided=%d blend=%ld texture=%d fog=%d fogMode=0x%x fogStart=%.1f fogEnd=%.1f fogDensity=%.3f proj=[%.4f %.4f %.4f %.4f %.4f] mv=[%.3f %.3f %.3f]",
+        if(dumpFrames>0){
+            int cutoutTexels=0,solidTexels=0;
+            if(hasTexture){
+                const std::vector<uint8_t>& pixels=textureIterator->second.pixels;
+                for(size_t index=3;index<pixels.size();index+=4){
+                    if(pixels[index]<26)cutoutTexels++;
+                    else if(pixels[index]>230)solidTexels++;
+                }
+            }
+            NSLog(@"MCPE_DUMP frame=%llu prevStage=%s order=%ld mode=0x%x count=%d vertices=%ld ortho=%d near=%.3f far=%.3f widestNdc=%.2f beforeNear=%d depthWrite=%d depthRead=%d cull=%d doubleSided=%d blend=%ld texture=%d textureSize=%dx%d cutoutTexels=%d solidTexels=%d alphaTest=%d alphaFunc=0x%x alphaRef=%.2f colorAlpha=[%.2f %.2f] fog=%d fogMode=0x%x fogStart=%.1f fogEnd=%.1f proj=[%.4f %.4f %.4f %.4f %.4f] mv=[%.3f %.3f %.3f]",
                 (unsigned long long)diagnosticFrame,currentStage,(long)(layerCount*100000+drawSequence),mode,count,(long)vertexCount,orthographic?1:0,
                 nearestDepth,farthestDepth,widestNdc,verticesBeforeNear,
                 material.writesToDepthBuffer?1:0,material.readsFromDepthBuffer?1:0,
-                material.cullMode==SCNCullModeFront?1:0,material.doubleSided?1:0,(long)material.blendMode,hasTexture?1:0,caps[GL_FOG]?1:0,
-                fogMode,fogStart,fogEnd,fogDensity,
+                material.cullMode==SCNCullModeFront?1:0,material.doubleSided?1:0,(long)material.blendMode,hasTexture?1:0,
+                hasTexture?textureIterator->second.width:0,hasTexture?textureIterator->second.height:0,cutoutTexels,solidTexels,
+                caps[GL_ALPHA_TEST]?1:0,alphaFunc,alphaRef,lowestColorAlpha,highestColorAlpha,
+                caps[GL_FOG]?1:0,fogMode,fogStart,fogEnd,
                 projection.m[0],projection.m[5],projection.m[10],projection.m[14],projection.m[11],
                 modelView.m[12],modelView.m[13],modelView.m[14]);
+        }
         SCNNode* node=[SCNNode nodeWithGeometry:geometry];
         // Each GL layer becomes an order band so later layers draw over earlier ones, matching
         // the depth clears the game issues between passes.
