@@ -1046,7 +1046,7 @@ public:
             if(state.pointer){
                 const int componentBytes=componentSize(state.type);
                 const size_t perVertex=(size_t)components*(size_t)componentBytes;
-                const uint8_t* base=state.pointer+(size_t)first*(size_t)state.stride;
+                const uint8_t* base=(const uint8_t*)state.pointer+(size_t)first*(size_t)state.stride;
                 for(GLsizei index=0;index<count;index++){
                     const uint8_t* row=base+(size_t)index*(size_t)state.stride;
                     for(size_t byte=0;byte<perVertex;byte++)hash=(hash^(uint64_t)row[byte])*1099511628211ull;
