@@ -269,11 +269,25 @@ public:
         if(space)CGColorSpaceRelease(space);
         return result;
     }
+    // The game re-uploads its animated atlas a dozen times a frame. Rebuilding the SKTexture for
+    // every one of those uploads - CGImage, SKTexture, GPU upload, mip chain - cost about ten
+    // milliseconds of every frame, which is the stutter that is left once the drawing itself is
+    // cheap. The pixels stay current; the texture object catches up at roughly 12 Hz, which is
+    // faster than the water and lava animation it carries, and small textures are never delayed.
+    double lastLargeTextureBuild=0;
     void ensureTexture(TextureState& texture){
         if(!texture.dirty&&texture.texture)return;
+        const size_t texels=(size_t)texture.width*(size_t)texture.height;
+        const bool large=texels>=64*64;
+        const double now=NSDate.timeIntervalSinceReferenceDate;
+        if(large&&texture.texture&&now-lastLargeTextureBuild<0.08)return;
+        if(large)lastLargeTextureBuild=now;
         SKTexture* rebuilt=makeTexture(texture.width,texture.height,texture.pixels);
         if(rebuilt)texture.texture=rebuilt;
         texture.dirty=false;
+        // The version only moves when the texture really changed, so a material or a chunk that did
+        // not need a refresh keeps its cache entry instead of being rebuilt every frame.
+        texture.version++;
     }
     // A block face spans a whole 16x16 tile of the atlas, so its outermost sample lands exactly on
     // the tile border and the point sampler rounds it into the next tile - and the atlas stores its
@@ -1562,7 +1576,8 @@ public:
         // point sampling on a tile border as well as the mip chain - free of the black they store.
         if(allocateTexture&&texture.width>=64&&texture.height>=64)bleedTransparentTexels(texture);
         texture.dirty=true;
-        texture.version++;
+        // The version is bumped by ensureTexture once the SKTexture behind it is actually rebuilt,
+        // not here: an upload is not a visible change until the texture object catches up.
         // The alpha stamp only keys the cut-out mask. Walking the whole 256x256 atlas twelve times a
         // frame cost several milliseconds of every frame, so only a sample of the texels is hashed:
         // an animated atlas scrolls its colour, never its alpha, and a real alpha edit still moves
