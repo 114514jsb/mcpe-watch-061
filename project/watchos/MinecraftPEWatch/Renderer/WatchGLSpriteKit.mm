@@ -80,6 +80,15 @@ struct TextureState{
     SKTexture* cutout=nil;
     uint64_t cutoutVersion=0;
     float cutoutReference=-1;
+    // Sum of the alpha channel. Animated atlases are re-uploaded every frame (water, lava) without
+    // touching their alpha, so the cut-out copy only has to be rebuilt when this changes. Rebuilding
+    // a 256x256 mask on every frame cost more than the whole rest of the draw.
+    uint32_t alphaSignature=0;
+    uint32_t cutoutSignature=0;
+    // Set by an upload, cleared when the SKTexture has been rebuilt. An animated atlas is uploaded
+    // a dozen times per frame, often for tiles nothing draws that frame, so the 256x256 CGImage is
+    // built on first use instead of on every upload.
+    bool dirty=false;
 };
 struct BufferState{
     std::vector<uint8_t> bytes;
@@ -216,6 +225,12 @@ public:
         if(space)CGColorSpaceRelease(space);
         return result;
     }
+    void ensureTexture(TextureState& texture){
+        if(!texture.dirty&&texture.texture)return;
+        SKTexture* rebuilt=makeTexture(texture.width,texture.height,texture.pixels);
+        if(rebuilt)texture.texture=rebuilt;
+        texture.dirty=false;
+    }
     // Content stamp of a vertex buffer. The bytes are hashed once per upload; a re-upload that
     // carries the same data keeps the previous generation, so the geometry cache still hits.
     // Large buffers are the chunk VBOs, which only change when a chunk is rebuilt: hashing several
@@ -237,7 +252,7 @@ public:
         return buffer.generation;
     }
     SKTexture* cutoutTexture(TextureState& texture,float reference){
-        if(texture.cutout&&texture.cutoutVersion==texture.version&&texture.cutoutReference==reference)return texture.cutout;
+        if(texture.cutout&&texture.cutoutSignature==texture.alphaSignature&&texture.cutoutReference==reference)return texture.cutout;
         if(texture.width<=0||texture.height<=0||texture.pixels.empty())return texture.texture;
         const uint8_t threshold=(uint8_t)std::max(0.0f,std::min(255.0f,reference*255.0f));
         std::vector<uint8_t> binary(texture.pixels.size(),0);
@@ -281,6 +296,7 @@ public:
         }
         texture.cutout=makeTexture(w,h,binary);
         texture.cutoutVersion=texture.version;
+        texture.cutoutSignature=texture.alphaSignature;
         texture.cutoutReference=reference;
         return texture.cutout?texture.cutout:texture.texture;
     }
@@ -700,6 +716,7 @@ public:
         const ResolvedAttribute normalAttribute=resolveAttribute(normal,3);
         const ResolvedAttribute colorAttribute=resolveAttribute(color,std::min(4,color.size));
         auto textureIterator=textures.find(boundTexture);
+        if(textureIterator!=textures.end())ensureTexture(textureIterator->second);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
         const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken;
 
@@ -1146,6 +1163,7 @@ public:
         SCNVector3 minimum=SCNVector3Make(-100000,-100000,-100000),maximum=SCNVector3Make(100000,100000,100000);
         [geometry setBoundingBoxMin:&minimum max:&maximum];
         auto textureIterator=textures.find(boundTexture);
+        if(textureIterator!=textures.end())ensureTexture(textureIterator->second);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
         SCNMaterial* material=makeMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken);
         geometry.materials=@[material];
@@ -1185,13 +1203,19 @@ public:
         NSTimeInterval uploadStarted=NSDate.timeIntervalSinceReferenceDate;
         uploadCalls++;
         if(w<0||h<0||x<0||y<0||(!allocateTexture&&(x+w>texture.width||y+h>texture.height))){error=GL_INVALID_VALUE;uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;return;}
-        if(allocateTexture){texture.width=w;texture.height=h;texture.pixels.assign((size_t)std::max(0,w)*std::max(0,h)*4,0);}
+        if(allocateTexture){
+            texture.width=w;texture.height=h;
+            texture.pixels.assign((size_t)std::max(0,w)*std::max(0,h)*4,0);
+            texture.cutout=nil;texture.cutoutSignature=0;texture.cutoutReference=-1;
+        }
         if(w==0||h==0)return;
         auto rgba=rgbaPixels(w,h,format,type,pixels);
         for(int row=0;row<h;row++)std::memcpy(texture.pixels.data()+((size_t)(y+row)*texture.width+x)*4,rgba.data()+(size_t)row*w*4,(size_t)w*4);
-        texture.texture=makeTexture(texture.width,texture.height,texture.pixels);
+        texture.dirty=true;
         texture.version++;
-        texture.cutout=nil;texture.cutoutVersion=0;texture.cutoutReference=-1;
+        uint32_t signature=0;
+        for(size_t index=3;index<texture.pixels.size();index+=4)signature=signature*131u+texture.pixels[index];
+        texture.alphaSignature=signature;
         darkenTexture=nil;darkenTextureKey=0;
         uploadSeconds+=NSDate.timeIntervalSinceReferenceDate-uploadStarted;
     }
