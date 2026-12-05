@@ -416,7 +416,10 @@ public:
         bool bandAfterDepthClear=layerCount>1;
         material.readsFromDepthBuffer=caps[GL_DEPTH_TEST]&&depthFunc!=GL_ALWAYS&&!orthographic&&!bandAfterDepthClear;
         material.writesToDepthBuffer=depthMask&&!orthographic;
-        material.doubleSided=!caps[GL_CULL_FACE];
+        // The 2D projection flips y (top=0, bottom=height), so its node transform has a negative
+        // y scale and the winding of every GUI quad is reversed. Culling would then drop the whole
+        // layer, so 2D bands are always two-sided.
+        material.doubleSided=!caps[GL_CULL_FACE]||orthographic;
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
         if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
         else if(darken)material.blendMode=SCNBlendModeMultiply;
@@ -581,14 +584,36 @@ public:
         // instead of re-reading and re-packing every vertex on every frame.
         DrawKey key{};
         key.mode=mode;key.first=first;key.count=count;
+        // Hash the bytes a draw actually reads, so identical data still hits the cache even when the
+        // game re-uploads a stream buffer every frame. Only buffer-backed draws are cached.
+        bool bufferBacked=vertex.buffer!=0
+            &&(!texCoord.enabled||texCoord.buffer!=0)
+            &&(!color.enabled||color.buffer!=0)
+            &&(!caps[GL_LIGHTING]||!normal.enabled||normal.buffer!=0);
+        auto hashAttribute=[&](const PointerState& state,GLint components)->uint64_t{
+            auto iterator=buffers.find(state.buffer);
+            if(iterator==buffers.end())return 0;
+            const std::vector<uint8_t>& bytes=iterator->second.bytes;
+            size_t stride=(size_t)state.stride;
+            if(!stride){
+                size_t element=(state.type==GL_UNSIGNED_BYTE?1:4);
+                stride=(size_t)components*element;
+            }
+            size_t offset=(size_t)(intptr_t)state.pointer+(size_t)first*stride;
+            if(count<=0||offset>bytes.size())return 0;
+            size_t length=std::min((size_t)count*stride,bytes.size()-offset);
+            uint64_t hash=1469598103934665603ull;
+            for(size_t index=0;index<length;index++){hash^=bytes[offset+index];hash*=1099511628211ull;}
+            return hash;
+        };
+        const uint64_t vertexHash=bufferBacked?hashAttribute(vertex,3):0;
         auto identify=[&](int slot,const PointerState& state,GLint components){
             key.attributes[slot].buffer=state.buffer;
             key.attributes[slot].pointer=state.pointer;
             key.attributes[slot].stride=state.stride;
             key.attributes[slot].type=state.type;
             key.attributes[slot].size=components;
-            auto iterator=buffers.find(state.buffer);
-            key.attributes[slot].generation=iterator==buffers.end()?0:iterator->second.generation;
+            key.attributes[slot].generation=(!bufferBacked)?0:(state.buffer==vertex.buffer?vertexHash:hashAttribute(state,components));
         };
         identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
         std::memcpy(key.color,&currentColor,sizeof(key.color));
@@ -627,17 +652,12 @@ public:
         SCNMatrix4 transform;
         std::memcpy(&transform,nodeTransform.m,sizeof(transform));
 
-        // Only a vertex buffer that has been stable for a few frames is worth caching. Tesselator
-        // output is re-uploaded every frame through one stream buffer, so those draws are rebuilt
-        // each time; a client-side array can change without any upload we could observe, so it is
-        // never cached either.
-        bool cacheable=vertex.buffer!=0
-            &&(!texCoord.enabled||texCoord.buffer!=0)
-            &&(!color.enabled||color.buffer!=0)
-            &&(!caps[GL_LIGHTING]||!normal.enabled||normal.buffer!=0);
+        // Stream buffers may be re-uploaded every frame; the content hash already tells whether the
+        // data changed, so only the buffer's existence matters here.
+        bool cacheable=bufferBacked;
         if(cacheable){
             auto iterator=buffers.find(vertex.buffer);
-            cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty()&&iterator->second.lastUploadFrame+2<frameStamp;
+            cacheable=iterator!=buffers.end()&&!iterator->second.bytes.empty();
         }
         SCNGeometry* geometry=nil;
         NSInteger vertexCount=0;
