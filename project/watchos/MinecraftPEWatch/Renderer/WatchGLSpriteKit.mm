@@ -810,7 +810,11 @@ public:
             const bool powerOfTwo=textureWidth>=64&&textureHeight>=64
                 &&(textureWidth&(textureWidth-1))==0&&(textureHeight&(textureHeight-1))==0;
             material.diffuse.minificationFilter=(texture->minFilter==GL_LINEAR||powerOfTwo)?SCNFilterModeLinear:SCNFilterModeNearest;
-            material.diffuse.mipFilter=powerOfTwo?SCNFilterModeLinear:SCNFilterModeNone;
+            // 2D sprites are pixel art drawn at their native resolution: a mip chain is never
+            // sampled for them, and on watchOS a mipmapped 128x128 SKTexture came out solid white
+            // in the 2D band (the font atlas - every label a blank bar), so the 2D band samples
+            // level 0 only.
+            material.diffuse.mipFilter=(powerOfTwo&&!orthographic)?SCNFilterModeLinear:SCNFilterModeNone;
             material.diffuse.wrapS=(texture->wrapS==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
             material.diffuse.wrapT=(texture->wrapT==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
