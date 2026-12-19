@@ -26,6 +26,11 @@ PerfTimer::TimeMap
 void PerfTimer::reset()
 {
 	times.clear();
+	// A tick that returns early while a level is generating leaves pushes without their pops;
+	// clearing the stack as well lets a later reset recover to a clean timer path.
+	paths.clear();
+	startTimes.clear();
+	path.clear();
 }
 
 /*static*/

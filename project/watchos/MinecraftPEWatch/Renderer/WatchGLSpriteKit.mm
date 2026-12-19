@@ -240,6 +240,10 @@ public:
         // outside one of the five clip planes is skipped before uniforms and node state are written.
         float boundsMin[3]{0,0,0},boundsMax[3]{0,0,0};
         bool boundsValid=false;
+        // False when the geometry modifier was left off because its fog factor is zero over the whole
+        // box: the shader would mix nothing, so a stock SceneKit material gives the same pixels
+        // without the custom shader path.
+        bool fogAttached=false;
     };
     std::unordered_map<DrawKey,CachedGeometry,DrawKeyHash> geometryCache;
     // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
@@ -1245,12 +1249,21 @@ public:
         SCNGeometry* geometry=nil;
         SCNMaterial* material=nil;
         NSInteger vertexCount=0;
+        bool fogAttached=false;
         if(cacheable){
             auto iterator=geometryCache.find(key);
             if(iterator!=geometryCache.end()&&iterator->second.geometry){
+                // A geometry cached without the fog modifier can only be reused while its fog factor
+                // stays zero; if the game made fog visible inside its box, rebuild it with the modifier.
+                bool fogNowShows=false;
+                if(!iterator->second.fogAttached&&!caps[GL_LIGHTING]&&caps[GL_FOG]&&!orthographic&&!darken&&iterator->second.boundsValid){
+                    fogNowShows=fogFactor(std::max(0.0f,-iterator->second.boundsMin[2]))>0.0f;
+                }
+                if(!fogNowShows){
                 geometry=iterator->second.geometry;
                 material=iterator->second.material;
                 vertexCount=iterator->second.vertexCount;
+                fogAttached=iterator->second.fogAttached;
                 if(iterator->second.textureVersion!=currentTextureVersion&&material){
                     // An animated atlas changes every frame; its geometry is reused and only the
                     // texture on the material is swapped.
@@ -1265,6 +1278,7 @@ public:
                 }
                 iterator->second.lastFrame=frameStamp;
                 cacheHits++;
+                }
             }
         }
         // Bounding box of the geometry built on a cache miss, for the frustum cull below.
@@ -1367,13 +1381,23 @@ public:
             // water pass - already have their colour in the vertex source, and a geometry modifier
             // makes SceneKit take a slower custom path with no benefit.
             // The modifier carries per-draw fog as well as per-vertex lighting, so it is attached
-            // whenever either is in use.
-            if(caps[GL_LIGHTING]||(caps[GL_FOG]&&!orthographic))geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
+            // whenever either is in use. Fog depth is the negated model-space z and the terrain fog
+            // starts far beyond the coordinates a chunk is built in, so for terrain the factor is
+            // exactly zero on every vertex: the modifier is then skipped and the geometry takes
+            // SceneKit's stock material path, which is most of the frame's draw calls on watchOS.
+            // The rare draw whose box does reach the fog range keeps the modifier unchanged.
+            bool fogShows=false;
+            if(caps[GL_FOG]&&!orthographic&&!darken&&missBoundsValid){
+                fogShows=fogFactor(std::max(0.0f,-missMin[2]))>0.0f;
+            }
+            fogAttached=caps[GL_FOG]&&!orthographic&&(darken||fogShows);
+            if(caps[GL_LIGHTING]||fogAttached)geometry.shaderModifiers=@{SCNShaderModifierEntryPointGeometry:lightingModifier()};
             if(cacheable){
                 CachedGeometry entry;
                 entry.geometry=geometry;entry.material=material;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
                 entry.textureVersion=currentTextureVersion;
                 entry.overlay=overlay;
+                entry.fogAttached=fogAttached;
                 if(missBoundsValid){
                     std::memcpy(entry.boundsMin,missMin,sizeof(entry.boundsMin));
                     std::memcpy(entry.boundsMax,missMax,sizeof(entry.boundsMax));
@@ -1446,13 +1470,13 @@ public:
         // Every draw that carries the modifier needs its arguments bound, including the fog ones:
         // a declared argument that was never set makes SceneKit reject the shader. The first draw
         // of a geometry binds everything; after that only the values that really changed are set.
-        const bool fogUniforms=caps[GL_FOG]&&!orthographic;
-        if(caps[GL_LIGHTING]||fogUniforms){
+        // Draws that skipped the modifier have no such arguments and are not touched at all.
+        if(caps[GL_LIGHTING]||fogAttached){
             if(cached)syncLightingUniforms(geometry,modelView,cached);
             else bindLightingUniforms(geometry,modelView);
-            const uint64_t fog=fogUniforms?fogSignature():~0ull;
+            const uint64_t fog=fogAttached?fogSignature():~0ull;
             if(cached)syncFogUniforms(geometry,cached,fog);
-            else if(fogUniforms)bindFogUniforms(geometry);
+            else if(fogAttached)bindFogUniforms(geometry);
             else [geometry setValue:@(0.0f) forKey:@"mcpFogMode"];
         }
         const double tNode=NSDate.timeIntervalSinceReferenceDate;
