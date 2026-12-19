@@ -810,11 +810,7 @@ public:
             const bool powerOfTwo=textureWidth>=64&&textureHeight>=64
                 &&(textureWidth&(textureWidth-1))==0&&(textureHeight&(textureHeight-1))==0;
             material.diffuse.minificationFilter=(texture->minFilter==GL_LINEAR||powerOfTwo)?SCNFilterModeLinear:SCNFilterModeNearest;
-            // 2D sprites are pixel art drawn at their native resolution: a mip chain is never
-            // sampled for them, and on watchOS a mipmapped 128x128 SKTexture came out solid white
-            // in the 2D band (the font atlas - every label a blank bar), so the 2D band samples
-            // level 0 only.
-            material.diffuse.mipFilter=(powerOfTwo&&!orthographic)?SCNFilterModeLinear:SCNFilterModeNone;
+            material.diffuse.mipFilter=powerOfTwo?SCNFilterModeLinear:SCNFilterModeNone;
             material.diffuse.wrapS=(texture->wrapS==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
             material.diffuse.wrapT=(texture->wrapT==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
@@ -1666,6 +1662,17 @@ public:
         NSInteger order=layerCount*100000+drawSequence++;
         if(state.order!=order){node.renderingOrder=order;state.order=order;}
         nodeSeconds+=NSDate.timeIntervalSinceReferenceDate;
+        if(orthographic&&diagnosticFrame==25&&boundTexture==4&&vertexCount<=120){
+            NSMutableString* raw=[NSMutableString string];
+            for(int index=0;index<count&&index<8;index++){
+                CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
+                [raw appendFormat:@" [%d p=%.1f,%.1f uv=%.4f,%.4f c=%.2f,%.2f]",index,value.position[0],value.position[1],uv.x,uv.y,value.color[0],value.color[1]];
+            }
+            NSLog(@"MCPE_VERTS order=%ld count=%d vtx=%p vtype=%u stride=%d txc=%p ttype=%u tstride=%d col=%p ctype=%u cstride=%d %@",
+                (long)(layerCount*100000+drawSequence),(int)count,vertex.pointer,(unsigned)vertex.type,(int)vertex.stride,
+                texCoord.pointer,(unsigned)texCoord.type,(int)texCoord.stride,color.pointer,(unsigned)color.type,(int)color.stride,raw);
+        }
         if(orthographic&&(diagnosticFrame==25||diagnosticFrame==60)){
             const TextureState* ts=(hasTexture?&textureIterator->second:nullptr);
             int texInk=-1,texWidth=0,texHeight=0,texObject=0,contentObject=0,dirty=0,inkTexels=0;
