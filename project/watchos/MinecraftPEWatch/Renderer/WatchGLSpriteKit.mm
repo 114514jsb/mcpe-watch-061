@@ -1598,6 +1598,13 @@ public:
         NSInteger order=layerCount*100000+drawSequence++;
         if(state.order!=order){node.renderingOrder=order;state.order=order;}
         nodeSeconds+=NSDate.timeIntervalSinceReferenceDate;
+        if(orthographic&&frameStamp>=3&&frameStamp<=4){
+            CPUVertex probe=vertexAt(first,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+            NSLog(@"MCPE_2D frame=%llu order=%ld seq=%ld verts=%ld tex=%u hasTex=%d cutout=%d blend=%d tile=%d mat=%p content=%p white=%d layer=%ld flags=%u mode=0x%x v0=(%.1f,%.1f) uv0=(%.4f,%.4f) c0=(%.2f,%.2f,%.2f,%.2f) matblend=%ld",
+                (unsigned long long)frameStamp,(long)order,(long)drawSequence,(long)vertexCount,boundTexture,hasTexture?1:0,cutout?1:0,caps[GL_BLEND]?1:0,tileFactor,
+                (__bridge void*)material,(__bridge void*)material.diffuse.contents,(material.diffuse.contents==whiteTexture)?1:0,(long)layerCount,key.flags,(unsigned)mode,
+                probe.position[0],probe.position[1],probe.uv[0],probe.uv[1],probe.color[0],probe.color[1],probe.color[2],probe.color[3],(long)material.blendMode);
+        }
         if(orthographic&&stageDiagnostics&&!orthoLogged){
             orthoLogged=true;
             float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
