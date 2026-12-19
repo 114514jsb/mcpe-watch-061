@@ -101,13 +101,6 @@ struct TextureState{
     SKTexture* overlay=nil;
     uint64_t overlayKey=0;
     uint32_t overlaySignature=0;
-    // SceneKit on watchOS clamps a texture to its border even when the material asks for
-    // SCNWrapModeRepeat (the tile menu's dirt background drew one tile and smeared its edge
-    // column over the rest of the screen). UVs that leave [0,1] are therefore mapped onto a
-    // pre-tiled copy of the texture and scaled down instead of relying on the sampler wrap.
-    SKTexture* tiled=nil;
-    int tiledFactor=0;
-    uint64_t tiledVersion=0;
 };
 struct BufferState{
     std::vector<uint8_t> bytes;
@@ -133,8 +126,8 @@ struct DrawKey{
     // the model-view in the node transform instead and leave this zero, so chunks stay reusable.
     float modelView[16]{};
     GLuint texture=0;uint64_t textureVersion=0;
-    // Repeat factor baked into the texture coordinates by the tiled texture (1 = no tiling).
-    uint32_t tileFactor=1;
+    // 1 when the draw's UVs repeat past [0,1] and the mesh was split into tiles for it.
+    uint32_t tiledUvs=0;
     uint32_t flags=0,layerBand=0,alphaReference=0,textureFlags=0;
     uint32_t blendSource=0,blendDestination=0,depthFunction=0,cullMode=0,alphaFunction=0,colorMaskBits=0;
     bool operator==(const DrawKey& other)const{return std::memcmp(this,&other,sizeof(*this))==0;}
@@ -237,8 +230,8 @@ public:
         // Set when the material draws a multiply overlay instead of the plain texture, so a texture
         // refresh rebuilds the overlay rather than the sprite.
         bool overlay=false;
-        // Repeat factor of the pre-tiled texture the material uses (1 when UVs stay in [0,1]).
-        int tileFactor=1;
+        // The draw's UVs were split into tiles; its material clamps instead of repeating.
+        bool tiledUvs=false;
         // The lighting uniforms and the fog uniforms are only pushed when they really change. Doing
         // it on every draw meant a dozen key-value-coded sets per draw, fifty draws a frame. Every
         // uniform carries its own bound value: a camera turn only rewrites the light positions and
@@ -305,29 +298,6 @@ public:
         if(provider)CGDataProviderRelease(provider);
         if(space)CGColorSpaceRelease(space);
         return result;
-    }
-    // Pre-tiled copy of a texture for draws whose UVs run past [0,1] with GL_REPEAT. SceneKit's
-    // sampler wraps to the border on watchOS, so the repetition is baked into the texels and the
-    // draw's UVs are divided by the factor. Cached per texture version.
-    SKTexture* tiledTexture(TextureState& texture,int factor){
-        if(factor<=1)return texture.texture;
-        if(texture.tiled&&texture.tiledFactor==factor&&texture.tiledVersion==texture.version)return texture.tiled;
-        const int w=texture.width,h=texture.height;
-        if(w<=0||h<=0||texture.pixels.size()<(size_t)w*h*4)return texture.texture;
-        int actual=factor;
-        while(actual>1&&((w*actual>2048)||(h*actual>2048)))actual/=2;
-        const int tw=w*actual,th=h*actual;
-        std::vector<uint8_t> pixels((size_t)tw*(size_t)th*4);
-        for(int y=0;y<th;y++){
-            const uint8_t* row=&texture.pixels[(size_t)(y%h)*(size_t)w*4];
-            uint8_t* destination=&pixels[(size_t)y*(size_t)tw*4];
-            for(int x=0;x<tw;x++)std::memcpy(destination+(size_t)x*4,row+(size_t)(x%w)*4,4);
-        }
-        SKTexture* built=makeTexture(tw,th,pixels);
-        if(built)texture.tiled=built;
-        texture.tiledFactor=actual;
-        texture.tiledVersion=texture.version;
-        return built?built:texture.texture;
     }
     // The game re-uploads its animated atlas a dozen times a frame. Rebuilding the SKTexture for
     // every one of those uploads - CGImage, SKTexture, GPU upload, mip chain - cost about ten
@@ -756,11 +726,11 @@ public:
     // A material carries the whole fixed-function state: texture, filters, wrap, blend, depth and
     // culling. Building one per draw made SceneKit resolve a program binding twelve times a frame
     // for the stream draws alone, which is pure CPU. The same state keeps the same material.
-    uint64_t materialSignature(bool hasTexture,bool orthographic,bool darken,bool overlay,TextureState* texture,int tileFactor){
+    uint64_t materialSignature(bool hasTexture,bool orthographic,bool darken,bool overlay,TextureState* texture,bool tiledUvs){
         uint64_t hash=1469598103934665603ull;
         auto mix=[&hash](uint64_t value){hash=(hash^value)*1099511628211ull;};
         mix(hasTexture?1:0);mix((uint64_t)boundTexture);mix(texture?(uint64_t)texture->version:0ull);
-        mix(orthographic?1:0);mix(darken?1:0);mix(overlay?1:0);mix((uint64_t)tileFactor);
+        mix(orthographic?1:0);mix(darken?1:0);mix(overlay?1:0);mix(tiledUvs?1:0);
         // glColor only decides the colour when no per-vertex colour array is bound (or when the
         // colour is baked into a multiplier texture). Otherwise the tint arrives in the vertex
         // colours, and keying the material on the stale glColor made every distinct glColor value
@@ -789,20 +759,20 @@ public:
         }
         return hash;
     }
-    SCNMaterial* cachedMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken,int tileFactor){
+    SCNMaterial* cachedMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken,bool tiledUvs){
         const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
-        const uint64_t signature=materialSignature(hasTexture,orthographic,darken,overlay,texture,tileFactor);
+        const uint64_t signature=materialSignature(hasTexture,orthographic,darken,overlay,texture,tiledUvs);
         auto iterator=materialCache.find(signature);
         if(iterator!=materialCache.end())return iterator->second;
         materialSeconds-=NSDate.timeIntervalSinceReferenceDate;
-        SCNMaterial* created=makeMaterial(hasTexture,texture,orthographic,darken,tileFactor);
+        SCNMaterial* created=makeMaterial(hasTexture,texture,orthographic,darken,tiledUvs);
         materialSeconds+=NSDate.timeIntervalSinceReferenceDate;
         if(materialCache.size()>128)materialCache.clear();
         materialCache[signature]=created;
         return created;
     }
 
-    SCNMaterial* makeMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken,int tileFactor){
+    SCNMaterial* makeMaterial(bool hasTexture,TextureState* texture,bool orthographic,bool darken,bool tiledUvs){
         SCNMaterial* material=[SCNMaterial material];
         // Unlit: lighting is already baked into the vertex colours on the CPU.
         material.lightingModelName=SCNLightingModelConstant;
@@ -825,10 +795,6 @@ public:
                                                       green:clampf(2.0f*currentColor.y,0,1)
                                                        blue:clampf(2.0f*currentColor.z,0,1)
                                                       alpha:1];
-        }else if(hasTexture&&texture&&tileFactor>1){
-            // UVs run past [0,1] with GL_REPEAT: sample a pre-tiled copy whose UVs fit in [0,1].
-            SKTexture* tiled=tiledTexture(*texture,tileFactor);
-            material.diffuse.contents=tiled?tiled:texture->texture;
         }else{
             material.diffuse.contents=hasTexture?texture->texture:whiteTexture;
         }
@@ -845,8 +811,8 @@ public:
                 &&(textureWidth&(textureWidth-1))==0&&(textureHeight&(textureHeight-1))==0;
             material.diffuse.minificationFilter=(texture->minFilter==GL_LINEAR||powerOfTwo)?SCNFilterModeLinear:SCNFilterModeNearest;
             material.diffuse.mipFilter=powerOfTwo?SCNFilterModeLinear:SCNFilterModeNone;
-            material.diffuse.wrapS=(texture->wrapS==GL_CLAMP_TO_EDGE||tileFactor>1)?SCNWrapModeClamp:SCNWrapModeRepeat;
-            material.diffuse.wrapT=(texture->wrapT==GL_CLAMP_TO_EDGE||tileFactor>1)?SCNWrapModeClamp:SCNWrapModeRepeat;
+            material.diffuse.wrapS=(texture->wrapS==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
+            material.diffuse.wrapT=(texture->wrapT==GL_CLAMP_TO_EDGE||tiledUvs)?SCNWrapModeClamp:SCNWrapModeRepeat;
         }
         // A depth clear between GL layers cannot be reproduced inside a single SceneKit pass, so
         // a later band must not be rejected by the depth an earlier band wrote. The 2D layers need
@@ -866,8 +832,16 @@ public:
             material.readsFromDepthBuffer=NO;
         }
         material.cullMode=cullFace==GL_FRONT?SCNCullModeFront:SCNCullModeBack;
+        // 2D draws with the alpha test on are cut out with alpha blending and sample the uploaded
+        // texture directly. The binarised texture copy the world uses never appeared in the
+        // pure-2D frames on the watch - the whole menu (title, labels, buttons) came out in flat
+        // vertex colours with the background a single stretched tile - while the texture straight
+        // from the upload always rendered (the world HUD and the first menu capture). With alpha
+        // blending opaque texels still replace what is behind them and transparent ones write
+        // nothing, which is what GL gets from glAlphaFunc plus a blend-off write.
+        const bool orthoCutout=orthographic&&caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay;
         if(overlay)material.blendMode=SCNBlendModeMultiply;
-        else if(!caps[GL_BLEND])material.blendMode=SCNBlendModeReplace;
+        else if(!caps[GL_BLEND])material.blendMode=orthoCutout?SCNBlendModeAlpha:SCNBlendModeReplace;
         else if(darken)material.blendMode=SCNBlendModeMultiply;
         else if(blendDst==GL_ONE)material.blendMode=SCNBlendModeAdd;
         else if(blendDst==GL_ZERO&&blendSrc==GL_DST_COLOR)material.blendMode=SCNBlendModeMultiply;
@@ -894,7 +868,7 @@ public:
         // GL_BLEND): without the cut-out copy the whole glyph quad is written opaque and its
         // zero-alpha texels come out black, so the text does not read as text at all.
         bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay
-            &&(!orthographic||(!caps[GL_BLEND]&&tileFactor<=1));
+            &&!orthographic;
         if(cutout&&texture){
             SKTexture* masked=cutoutTexture(*texture,alphaRef);
             if(masked)material.diffuse.contents=masked;
@@ -1202,18 +1176,21 @@ public:
         if(textureIterator!=textures.end())ensureTexture(textureIterator->second);
         bool hasTexture=caps[GL_TEXTURE_2D]&&textureIterator!=textures.end()&&textureIterator->second.texture!=nil;
         const bool overlay=caps[GL_BLEND]&&blendSrc==GL_DST_COLOR&&blendDst==GL_SRC_COLOR;
-        const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay;
+        const bool cutout=caps[GL_ALPHA_TEST]&&alphaFunc==GL_GREATER&&hasTexture&&!darken&&!overlay&&!orthographic;
         // Resolved once per draw: a per-vertex map lookup would cost a hash per vertex.
         const bool fogOn=!orthographic&&!darken&&fogEnabled();
 
         // 2D draws whose texture coordinates run past [0,1] with GL_REPEAT (the tiled dirt
         // background of the menu screens) cannot rely on SceneKit's sampler wrap: on watchOS it
-        // clamps to the border texel and smears it over the rest of the quad. They are drawn from
-        // a pre-tiled copy of the texture instead and their UVs are divided by that repeat factor.
-        int tileFactor=1;
+        // clamps to the border texel and smears it over the rest of the quad. Their tiling is done
+        // on the mesh below (each triangle is clipped into the UV unit cells it covers and its
+        // UVs become the fractional part) and the sampler clamps. The tiling used to be baked into
+        // a second, pre-tiled SKTexture; a derived texture never rendered in the pure-2D frames on
+        // the watch (single flat tile), so only the texture built straight from the upload is used.
+        bool tiledUvs=false;
         if(orthographic&&hasTexture&&textureIterator!=textures.end()
             &&(textureIterator->second.wrapS==GL_REPEAT||textureIterator->second.wrapT==GL_REPEAT)){
-            TextureState& candidate=textureIterator->second;
+            const TextureState& candidate=textureIterator->second;
             float umin=1e30f,umax=-1e30f,vmin=1e30f,vmax=-1e30f;
             for(int index=0;index<count;index++){
                 CPUVertex sample=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
@@ -1222,10 +1199,7 @@ public:
                 vmin=std::min(vmin,uv.y);vmax=std::max(vmax,uv.y);
             }
             const float high=std::max(std::max(std::fabs(umin),std::fabs(umax)),std::max(std::fabs(vmin),std::fabs(vmax)));
-            if(high>1.0005f&&umin>=-0.0005f&&vmin>=-0.0005f&&candidate.width>0&&candidate.height>0){
-                while(tileFactor<32&&high>(float)tileFactor)tileFactor*=2;
-                while(tileFactor>1&&(candidate.width*tileFactor>2048||candidate.height*tileFactor>2048))tileFactor/=2;
-            }
+            if(high>1.0005f&&umin>=-0.0005f&&vmin>=-0.0005f&&candidate.width>0&&candidate.height>0)tiledUvs=true;
         }
 
         // Everything that changes the packed vertex data or the material identifies this draw. A
@@ -1280,7 +1254,7 @@ public:
         identify(0,vertex,3);identify(1,texCoord,2);identify(2,color,std::min(4,color.size));identify(3,normal,3);
         std::memcpy(key.color,&currentColor,sizeof(key.color));
         std::memcpy(key.textureMatrix,textureMatrix.m,sizeof(key.textureMatrix));
-        key.tileFactor=(uint32_t)tileFactor;
+        key.tiledUvs=tiledUvs?1u:0u;
         if(orthographic)std::memcpy(key.modelView,modelView.m,sizeof(key.modelView));
         // The texture version is deliberately not part of the key: an animated atlas would
         // otherwise invalidate every chunk that shares it. A hit refreshes the material's contents
@@ -1363,9 +1337,6 @@ public:
                         // A multiply overlay has its own baked copy of the atlas; rebuild that.
                         SKTexture* reused=hasTexture?overlayTexture(textureIterator->second,2.0f*clampf(currentColor.x,0,1),caps[GL_ALPHA_TEST],alphaRef):nil;
                         material.diffuse.contents=reused?reused:[SKColor whiteColor];
-                    }else if(hasTexture&&iterator->second.tileFactor>1){
-                        SKTexture* tiled=tiledTexture(textureIterator->second,iterator->second.tileFactor);
-                        material.diffuse.contents=tiled?tiled:textureIterator->second.texture;
                     }else{
                         material.diffuse.contents=(hasTexture?(cutout?cutoutTexture(textureIterator->second,alphaRef):textureIterator->second.texture):[SKColor whiteColor]);
                     }
@@ -1386,8 +1357,11 @@ public:
             std::vector<float> positions,normals,colors,uvs;
             positions.reserve((size_t)count*3);normals.reserve((size_t)count*3);
             colors.reserve((size_t)count*4);uvs.reserve((size_t)count*2);
-            for(int index=0;index<count;index++){
-                CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+            std::vector<uint32_t> indices;
+            indices.reserve((size_t)count*3);
+            SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
+            bool anyVertex=false;
+            auto emitVertex=[&](const CPUVertex& value,float u,float v){
                 float px=value.position[0],py=value.position[1],pz=value.position[2];
                 if(orthographic){
                     // Same mapping as projectToCamera: the full GL model-view then the projection
@@ -1401,8 +1375,9 @@ public:
                     float distance=minimumDistance+depth*0.8f;
                     px=clip.x*distance*tanHalfFov*aspect;py=clip.y*distance*tanHalfFov;pz=-distance;
                 }
-                if(index==0){
+                if(!anyVertex){
                     missMin[0]=missMax[0]=px;missMin[1]=missMax[1]=py;missMin[2]=missMax[2]=pz;missBoundsValid=true;
+                    anyVertex=true;
                 }else{
                     missMin[0]=std::min(missMin[0],px);missMax[0]=std::max(missMax[0],px);
                     missMin[1]=std::min(missMin[1],py);missMax[1]=std::max(missMax[1],py);
@@ -1418,43 +1393,122 @@ public:
                 // texture, so it must not apply twice.
                 if(darken||overlay)base={1,1,1,1};
                 colors.insert(colors.end(),{base.x,base.y,base.z,base.w});
-                // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
-                Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
-                // A tiled material samples a factor-times larger texture, so its coordinates shrink.
-                const float uvScale=tileFactor>1?1.0f/(float)tileFactor:1.0f;
-                uvs.insert(uvs.end(),{uv.x*uvScale,uv.y*uvScale});
+                uvs.insert(uvs.end(),{u,v});
+            };
+            if(tiledUvs){
+                // Tiled 2D draw: read the vertices once, then clip every triangle against the UV
+                // unit cells it covers. Each piece keeps its screen position but its UVs are the
+                // fractional part inside the cell, so a clamping sampler shows the whole texture in
+                // every cell - GL_REPEAT on the CPU, independent of SceneKit's wrap support.
+                std::vector<CPUVertex> gathered((size_t)count);
+                for(int index=0;index<count;index++){
+                    CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                    // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
+                    Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
+                    value.uv[0]=uv.x;value.uv[1]=uv.y;
+                    gathered[(size_t)index]=value;
+                }
+                auto clipToLine=[&](std::vector<CPUVertex>& polygon,int axis,float limit,bool keepGreater){
+                    std::vector<CPUVertex> kept;
+                    const size_t size=polygon.size();
+                    kept.reserve(size+2);
+                    for(size_t index=0;index<size;index++){
+                        const CPUVertex& a=polygon[index];const CPUVertex& b=polygon[(index+1)%size];
+                        const float da=(axis==0?a.uv[0]:a.uv[1])-limit;
+                        const float db=(axis==0?b.uv[0]:b.uv[1])-limit;
+                        const bool insideA=keepGreater?da>=0:da<=0;
+                        const bool insideB=keepGreater?db>=0:db<=0;
+                        if(insideA)kept.push_back(a);
+                        if(insideA!=insideB){
+                            const float t=da/(da-db);
+                            CPUVertex middle;
+                            for(int c=0;c<3;c++){
+                                middle.position[c]=a.position[c]+t*(b.position[c]-a.position[c]);
+                                middle.normal[c]=a.normal[c]+t*(b.normal[c]-a.normal[c]);
+                            }
+                            for(int c=0;c<4;c++)middle.color[c]=a.color[c]+t*(b.color[c]-a.color[c]);
+                            for(int c=0;c<2;c++)middle.uv[c]=a.uv[c]+t*(b.uv[c]-a.uv[c]);
+                            kept.push_back(middle);
+                        }
+                    }
+                    polygon.swap(kept);
+                };
+                auto emitTriangle=[&](const CPUVertex& a,const CPUVertex& b,const CPUVertex& c){
+                    const float u0=std::min(a.uv[0],std::min(b.uv[0],c.uv[0]));
+                    const float u1=std::max(a.uv[0],std::max(b.uv[0],c.uv[0]));
+                    const float v0=std::min(a.uv[1],std::min(b.uv[1],c.uv[1]));
+                    const float v1=std::max(a.uv[1],std::max(b.uv[1],c.uv[1]));
+                    const int firstU=(int)std::floor(u0+0.0001f),lastU=(int)std::floor(u1-0.0001f);
+                    const int firstV=(int)std::floor(v0+0.0001f),lastV=(int)std::floor(v1-0.0001f);
+                    // A runaway UV range would explode the vertex count; the game's background is
+                    // about 7 x 8 tiles, so sixteen cells per axis is plenty.
+                    for(int cellU=firstU;cellU<=lastU&&cellU<firstU+16;cellU++){
+                        for(int cellV=firstV;cellV<=lastV&&cellV<firstV+16;cellV++){
+                            std::vector<CPUVertex> polygon{a,b,c};
+                            clipToLine(polygon,0,(float)cellU,true);if(polygon.size()<3)continue;
+                            clipToLine(polygon,0,(float)(cellU+1),false);if(polygon.size()<3)continue;
+                            clipToLine(polygon,1,(float)cellV,true);if(polygon.size()<3)continue;
+                            clipToLine(polygon,1,(float)(cellV+1),false);if(polygon.size()<3)continue;
+                            const uint32_t base=(uint32_t)(positions.size()/3);
+                            for(size_t index=0;index<polygon.size();index++){
+                                const CPUVertex& value=polygon[index];
+                                emitVertex(value,value.uv[0]-(float)cellU,value.uv[1]-(float)cellV);
+                            }
+                            for(size_t index=1;index+1<polygon.size();index++)indices.insert(indices.end(),{base,base+(uint32_t)index,base+(uint32_t)(index+1)});
+                        }
+                    }
+                };
+                if(mode==GL_TRIANGLES){
+                    for(int index=0;index+2<count;index+=3)emitTriangle(gathered[index],gathered[index+1],gathered[index+2]);
+                }else if(mode==GL_TRIANGLE_STRIP){
+                    for(int index=0;index+2<count;index++){
+                        if(index&1)emitTriangle(gathered[index+1],gathered[index],gathered[index+2]);
+                        else emitTriangle(gathered[index],gathered[index+1],gathered[index+2]);
+                    }
+                }else if(mode==GL_TRIANGLE_FAN){
+                    for(int index=1;index+1<count;index++)emitTriangle(gathered[0],gathered[index],gathered[index+1]);
+                }else if(mode==GL_QUADS){
+                    for(int index=0;index+3<count;index+=4){
+                        emitTriangle(gathered[index],gathered[index+1],gathered[index+2]);
+                        emitTriangle(gathered[index],gathered[index+2],gathered[index+3]);
+                    }
+                }else return;
+            }else{
+                for(int index=0;index<count;index++){
+                    CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                    // The texture matrix has no SceneKit equivalent for a custom vertex stage, so it stays here.
+                    Vec4 uv=textureMatrix*Vec4{value.uv[0],value.uv[1],0,1};
+                    emitVertex(value,uv.x,uv.y);
+                }
+                // No clipping on the CPU: the GPU clips against the near plane in clip space.
+                if(mode==GL_TRIANGLES){
+                    for(int index=0;index+2<count;index+=3)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
+                }else if(mode==GL_TRIANGLE_STRIP){
+                    for(int index=0;index+2<count;index++){
+                        if(index&1)indices.insert(indices.end(),{(uint32_t)index+1,(uint32_t)index,(uint32_t)index+2});
+                        else indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
+                    }
+                }else if(mode==GL_TRIANGLE_FAN){
+                    for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
+                }else if(mode==GL_QUADS){
+                    for(int index=0;index+3<count;index+=4){
+                        uint32_t base=(uint32_t)index;
+                        indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
+                    }
+                }else if(mode==GL_LINES){
+                    primitive=SCNGeometryPrimitiveTypeLine;
+                    for(int index=0;index+1<count;index+=2)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
+                }else if(mode==GL_LINE_STRIP){
+                    primitive=SCNGeometryPrimitiveTypeLine;
+                    for(int index=0;index+1<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
+                }else if(mode==GL_LINE_LOOP){
+                    primitive=SCNGeometryPrimitiveTypeLine;
+                    for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
+                }else if(mode==GL_POINTS){
+                    primitive=SCNGeometryPrimitiveTypePoint;
+                    for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
+                }else return;
             }
-            // No clipping on the CPU: the GPU clips against the near plane in clip space.
-            std::vector<uint32_t> indices;
-            indices.reserve((size_t)count*3);
-            SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
-            if(mode==GL_TRIANGLES){
-                for(int index=0;index+2<count;index+=3)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
-            }else if(mode==GL_TRIANGLE_STRIP){
-                for(int index=0;index+2<count;index++){
-                    if(index&1)indices.insert(indices.end(),{(uint32_t)index+1,(uint32_t)index,(uint32_t)index+2});
-                    else indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1,(uint32_t)index+2});
-                }
-            }else if(mode==GL_TRIANGLE_FAN){
-                for(int index=1;index+1<count;index++)indices.insert(indices.end(),{0u,(uint32_t)index,(uint32_t)index+1});
-            }else if(mode==GL_QUADS){
-                for(int index=0;index+3<count;index+=4){
-                    uint32_t base=(uint32_t)index;
-                    indices.insert(indices.end(),{base,base+1,base+2,base,base+2,base+3});
-                }
-            }else if(mode==GL_LINES){
-                primitive=SCNGeometryPrimitiveTypeLine;
-                for(int index=0;index+1<count;index+=2)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
-            }else if(mode==GL_LINE_STRIP){
-                primitive=SCNGeometryPrimitiveTypeLine;
-                for(int index=0;index+1<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)index+1});
-            }else if(mode==GL_LINE_LOOP){
-                primitive=SCNGeometryPrimitiveTypeLine;
-                for(int index=0;index<count;index++)indices.insert(indices.end(),{(uint32_t)index,(uint32_t)((index+1)%count)});
-            }else if(mode==GL_POINTS){
-                primitive=SCNGeometryPrimitiveTypePoint;
-                for(int index=0;index<count;index++)indices.push_back((uint32_t)index);
-            }else return;
             if(indices.empty())return;
 
             vertexCount=(NSInteger)(positions.size()/3);
@@ -1477,7 +1531,7 @@ public:
             geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
             // SceneKit derives the bounding volume from the vertex data. An artificial +-100000 box
             // made every node intersect the whole frustum, which confused culling and depth sorting.
-            material=cachedMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken,tileFactor);
+            material=cachedMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken,tiledUvs);
             geometry.materials=@[material];
             // Only lit geometry gets the custom vertex stage. Unlit draws - GUI, sky, terrain, the
             // water pass - already have their colour in the vertex source, and a geometry modifier
@@ -1499,7 +1553,7 @@ public:
                 entry.geometry=geometry;entry.material=material;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
                 entry.textureVersion=currentTextureVersion;
                 entry.overlay=overlay;
-                entry.tileFactor=tileFactor;
+                entry.tiledUvs=tiledUvs;
                 entry.fogAttached=fogAttached;
                 if(missBoundsValid){
                     std::memcpy(entry.boundsMin,missMin,sizeof(entry.boundsMin));
