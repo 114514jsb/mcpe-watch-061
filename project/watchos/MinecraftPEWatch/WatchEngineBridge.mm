@@ -14,9 +14,27 @@
 #include "client/player/LocalPlayer.h"
 #include "client/gui/screens/ProgressScreen.h"
 #include "world/level/LevelSettings.h"
+#include "util/PerfTimer.h"
 
 NSNotificationName const MCPEWatchDialogNotification = @"MCPEWatchDialogNotification";
 NSNotificationName const MCPEWatchStateNotification = @"MCPEWatchStateNotification";
+
+// Diagnostic only, and only under -MCPEAutoWorld: the game already brackets its tick, render and
+// level sub-steps with PerfTimer; printing the shares every 30 frames shows whether a slow frame
+// is spent in game logic or in rendering, which the renderer's own stage log cannot tell.
+static void logPerformanceBreakdown(uint64_t frame, int frameCount, double avgUpdateMs) {
+    NSLog(@"MCPE_PERF frame=%llu frames=%d avgUpdateMs=%.2f", (unsigned long long)frame, frameCount, avgUpdateMs);
+    const char* paths[] = {"root", "root.tick"};
+    for (int pathIndex = 0; pathIndex < 2; pathIndex++) {
+        std::vector<PerfTimer::ResultField> entries = PerfTimer::getLog(paths[pathIndex]);
+        for (const PerfTimer::ResultField& entry : entries) {
+            NSLog(@"MCPE_PERF frame=%llu group=%s item=%s globalPct=%.1f localPct=%.1f approxMs=%.2f",
+                  (unsigned long long)frame, paths[pathIndex], entry.name.c_str(),
+                  entry.globalPercentage, entry.percentage,
+                  entry.globalPercentage * 0.01 * avgUpdateMs);
+        }
+    }
+}
 
 namespace {
 struct EngineState {
@@ -86,6 +104,9 @@ struct EngineState {
     if (autoWorld) {
         WatchGLSetStageDiagnostics(1);
         _engine.app->options.set(OPTIONS_FIRST_LAUNCH, 0);
+        PerfTimer::keepEnabled = true;
+        PerfTimer::enabled = true;
+        PerfTimer::reset();
     }
     _engine.app->setSize(width, height);
     if (autoWorld) {
@@ -127,6 +148,26 @@ struct EngineState {
         // Hide whatever this frame did not draw before the host can look at the scene.
         WatchGLFinishFrame();
         WatchGLStage("final");
+        static BOOL perfProbe = [NSProcessInfo.processInfo.arguments containsObject:@"-MCPEAutoWorld"];
+        static int perfFrames = 0;
+        static double perfUpdateSeconds = 0;
+        if (perfProbe) {
+            if (diagnosticFrame == 59) {
+                // Skip world generation, which is one long non-representative frame.
+                PerfTimer::reset();
+                perfFrames = 0;
+                perfUpdateSeconds = 0;
+            } else if (diagnosticFrame >= 60) {
+                perfFrames++;
+                perfUpdateSeconds += NSDate.timeIntervalSinceReferenceDate - started;
+                if (perfFrames >= 30) {
+                    logPerformanceBreakdown(diagnosticFrame, perfFrames, perfUpdateSeconds / perfFrames * 1000.0);
+                    PerfTimer::reset();
+                    perfFrames = 0;
+                    perfUpdateSeconds = 0;
+                }
+            }
+        }
         if (shouldLog) NSLog(@"MCPE_RENDER frame=%llu after update elapsed=%.3f invalidVertexReads=%llu", (unsigned long long)diagnosticFrame, NSDate.timeIntervalSinceReferenceDate - started, (unsigned long long)WatchGLInvalidVertexReads());
         SCNScene* scene = (__bridge SCNScene*)WatchGLGetScene();
         diagnosticFrame++;

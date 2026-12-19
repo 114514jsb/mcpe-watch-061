@@ -505,7 +505,7 @@ void Minecraft::update() {
 		_perfRenderer->renderFpsMeter(1);
 		checkGlError("render debug");
 		//#endif
-	} else {
+	} else if (!PerfTimer::keepEnabled) {
 		PerfTimer::enabled = false;
 	}
 #endif

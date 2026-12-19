@@ -58,6 +58,9 @@ public:
 	static std::vector<ResultField> getLog(const std::string& path);
 
     static bool enabled;
+	// When set, the game loop no longer switches the timers off at the end of update(); used by
+	// the watchOS auto-world diagnostics, which keep the breakdown across frames.
+	static bool keepEnabled;
 private:
     static std::vector<std::string> paths;
     static std::vector<float> startTimes;

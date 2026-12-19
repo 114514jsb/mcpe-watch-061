@@ -6,6 +6,9 @@
 bool
 	PerfTimer::enabled = false;
 
+bool
+	PerfTimer::keepEnabled = false;
+
 std::vector<std::string>
 	PerfTimer::paths;
 

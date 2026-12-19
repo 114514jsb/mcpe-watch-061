@@ -148,6 +148,9 @@ public:
     GLuint nextBuffer=1,nextTexture=1,nextList=1,boundBuffer=0,boundTexture=0;
     uint64_t invalidVertexReads=0,diagnosticFrame=0,drawCalls=0;
     uint64_t orthographicDraws=0,clippedPrimitives=0,emittedVertices=0;
+    // Draws skipped before touching any SceneKit state because their cached bounding box cannot
+    // land in the camera frustum (chunks behind the camera or off to the side).
+    uint64_t culledDraws=0,culledVertices=0;
     // Time spent inside draw() this frame, to tell the renderer's cost from the game's.
     double drawSeconds=0;
     // How many draws were served from the geometry cache this frame, and how many had to be built.
@@ -221,11 +224,22 @@ public:
         // refresh rebuilds the overlay rather than the sprite.
         bool overlay=false;
         // The lighting uniforms and the fog uniforms are only pushed when they really change. Doing
-        // it on every draw meant a dozen key-value-coded sets per draw, fifty draws a frame.
+        // it on every draw meant a dozen key-value-coded sets per draw, fifty draws a frame. Every
+        // uniform carries its own bound value: a camera turn only rewrites the light positions and
+        // the model-view instead of rebinding ambient and diffuse with it.
         uint64_t lightSignature=~0ull;
         float lightMatrix[16]{};
+        bool lightsBound=false;
+        float boundLightingFlag=-1;
+        Vec4 boundAmbient{},boundLightPos[2]{},boundLightAmbient[2]{},boundLightDiffuse[2]{};
         // 0 means "not bound yet", ~0ull means "bound as fog off".
     uint64_t fogSignature=0;
+        float boundFogMode=-1,boundFogStart=0,boundFogEnd=0,boundFogDensity=0;
+        Vec4 boundFogColor{};
+        // Geometry-space bounding box of the packed vertices. A node whose box lies completely
+        // outside one of the five clip planes is skipped before uniforms and node state are written.
+        float boundsMin[3]{0,0,0},boundsMax[3]{0,0,0};
+        bool boundsValid=false;
     };
     std::unordered_map<DrawKey,CachedGeometry,DrawKeyHash> geometryCache;
     // Nodes are pooled and reused, never removed: SceneKit keeps the geometry resident, and the
@@ -275,15 +289,16 @@ public:
     // The game re-uploads its animated atlas a dozen times a frame. Rebuilding the SKTexture for
     // every one of those uploads - CGImage, SKTexture, GPU upload, mip chain - cost about ten
     // milliseconds of every frame, which is the stutter that is left once the drawing itself is
-    // cheap. The pixels stay current; the texture object catches up at roughly 12 Hz, which is
-    // faster than the water and lava animation it carries, and small textures are never delayed.
+    // cheap. The pixels stay current; the texture object catches up at roughly 8 Hz, which still
+    // keeps the water and lava tiles animated but keeps the upload off most frames, and small
+    // textures are never delayed.
     double lastLargeTextureBuild=0;
     void ensureTexture(TextureState& texture){
         if(!texture.dirty&&texture.texture)return;
         const size_t texels=(size_t)texture.width*(size_t)texture.height;
         const bool large=texels>=64*64;
         const double now=NSDate.timeIntervalSinceReferenceDate;
-        if(large&&texture.texture&&now-lastLargeTextureBuild<0.08)return;
+        if(large&&texture.texture&&now-lastLargeTextureBuild<0.12)return;
         if(large)lastLargeTextureBuild=now;
         SKTexture* rebuilt=makeTexture(texture.width,texture.height,texture.pixels);
         if(rebuilt)texture.texture=rebuilt;
@@ -487,6 +502,7 @@ public:
         releaseLayers();
         invalidVertexReads=0;drawCalls=0;diagnosticFrame++;
         orthographicDraws=0;clippedPrimitives=0;emittedVertices=0;drawSeconds=0;
+        culledDraws=0;culledVertices=0;
     packSeconds=0;scnSeconds=0;packedVertices=0;materialSeconds=0;nodeSeconds=0;
     preSeconds=0;missExtraSeconds=0;uniformSeconds=0;tailSeconds=0;
         cacheHits=0;cacheMisses=0;cacheNoBuffer=0;cacheNoBytes=0;cacheStored=0;
@@ -1000,6 +1016,119 @@ public:
             [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(diffuse.x,diffuse.y,diffuse.z,diffuse.w)] forKey:[@"mcpLightDiffuse" stringByAppendingString:suffix]];
         }
     }
+    static bool sameVec(const Vec4& a,const Vec4& b){return a.x==b.x&&a.y==b.y&&a.z==b.z&&a.w==b.w;}
+    // Per-field sync of the lighting uniforms against the values the cached geometry already
+    // carries. Every key-value-coded set makes SceneKit rebuild shading state, so on an ordinary
+    // frame where only the camera moved this writes one matrix (or, for a rotating camera, two
+    // light positions) instead of all fourteen values. The first frame of a geometry goes through
+    // bindLightingUniforms, which declares every argument SceneKit expects.
+    void syncLightingUniforms(SCNGeometry* geometry,const Mat4& modelView,CachedGeometry* cached){
+        const bool lightingEnabled=caps[GL_LIGHTING];
+        const float lightingFlag=lightingEnabled?1.0f:0.0f;
+        const bool light0Enabled=caps[GL_LIGHT0],light1Enabled=caps[GL_LIGHT1];
+        if(!cached->lightsBound){
+            bindLightingUniforms(geometry,modelView);
+            cached->lightsBound=true;
+            cached->boundLightingFlag=lightingFlag;
+            cached->boundAmbient=globalAmbient;
+            for(int index=0;index<2;index++){
+                const bool enabled=index==0?light0Enabled:light1Enabled;
+                const LightState& light=lights[index];
+                cached->boundLightPos[index]=enabled?light.position:Vec4{0,0,0,0};
+                cached->boundLightAmbient[index]=enabled?light.ambient:Vec4{0,0,0,0};
+                cached->boundLightDiffuse[index]=enabled?light.diffuse:Vec4{0,0,0,0};
+            }
+            std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
+            cached->lightSignature=lightingStateSignature();
+            return;
+        }
+        if(cached->boundLightingFlag!=lightingFlag){
+            [geometry setValue:@(lightingFlag) forKey:@"mcpLighting"];
+            cached->boundLightingFlag=lightingFlag;
+        }
+        if(!sameVec(cached->boundAmbient,globalAmbient)){
+            [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(globalAmbient.x,globalAmbient.y,globalAmbient.z,globalAmbient.w)] forKey:@"mcpAmbient"];
+            cached->boundAmbient=globalAmbient;
+        }
+        for(int index=0;index<2;index++){
+            const bool enabled=index==0?light0Enabled:light1Enabled;
+            const LightState& light=lights[index];
+            Vec4 position=enabled?light.position:Vec4{0,0,0,0};
+            Vec4 ambient=enabled?light.ambient:Vec4{0,0,0,0};
+            Vec4 diffuse=enabled?light.diffuse:Vec4{0,0,0,0};
+            NSString* suffix=index==0?@"0":@"1";
+            if(!sameVec(cached->boundLightPos[index],position)){
+                [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(position.x,position.y,position.z,position.w)] forKey:[@"mcpLightPosition" stringByAppendingString:suffix]];
+                cached->boundLightPos[index]=position;
+            }
+            if(!sameVec(cached->boundLightAmbient[index],ambient)){
+                [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(ambient.x,ambient.y,ambient.z,ambient.w)] forKey:[@"mcpLightAmbient" stringByAppendingString:suffix]];
+                cached->boundLightAmbient[index]=ambient;
+            }
+            if(!sameVec(cached->boundLightDiffuse[index],diffuse)){
+                [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(diffuse.x,diffuse.y,diffuse.z,diffuse.w)] forKey:[@"mcpLightDiffuse" stringByAppendingString:suffix]];
+                cached->boundLightDiffuse[index]=diffuse;
+            }
+        }
+        // The model-view is only read by the shader while lighting is on. Skipping it for unlit
+        // fog-only draws keeps the camera motion from touching every chunk geometry every frame.
+        if(lightingEnabled&&std::memcmp(cached->lightMatrix,modelView.m,sizeof(modelView.m))!=0){
+            SCNMatrix4 matrix;
+            std::memcpy(&matrix,modelView.m,sizeof(matrix));
+            [geometry setValue:[NSValue valueWithSCNMatrix4:matrix] forKey:@"mcpModelView"];
+            std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
+        }
+        cached->lightSignature=lightingStateSignature();
+    }
+    // Per-field sync of the fog uniforms; fog colour drifts every time the sky does, so re-writing
+    // all five values for every fogged geometry made the atlas refresh look cheap.
+    void syncFogUniforms(SCNGeometry* geometry,CachedGeometry* cached,uint64_t fog){
+        if(cached->fogSignature==fog)return;
+        if(fog==~0ull){
+            if(cached->boundFogMode!=0.0f){
+                [geometry setValue:@(0.0f) forKey:@"mcpFogMode"];
+                cached->boundFogMode=0.0f;
+            }
+            cached->fogSignature=fog;
+            return;
+        }
+        const float mode=fogMode==GL_LINEAR?1.0f:(fogMode==GL_EXP2?3.0f:2.0f);
+        if(cached->boundFogMode!=mode){[geometry setValue:@(mode) forKey:@"mcpFogMode"];cached->boundFogMode=mode;}
+        if(cached->boundFogStart!=fogStart){[geometry setValue:@(fogStart) forKey:@"mcpFogStart"];cached->boundFogStart=fogStart;}
+        if(cached->boundFogEnd!=fogEnd){[geometry setValue:@(fogEnd) forKey:@"mcpFogEnd"];cached->boundFogEnd=fogEnd;}
+        if(cached->boundFogDensity!=fogDensity){[geometry setValue:@(fogDensity) forKey:@"mcpFogDensity"];cached->boundFogDensity=fogDensity;}
+        Vec4 color{fogColor.x,fogColor.y,fogColor.z,1};
+        if(!sameVec(cached->boundFogColor,color)){
+            [geometry setValue:[NSValue valueWithSCNVector4:SCNVector4Make(fogColor.x,fogColor.y,fogColor.z,1)] forKey:@"mcpFogColor"];
+            cached->boundFogColor=color;
+        }
+        cached->fogSignature=fog;
+    }
+    // Conservative bounding-box test against the camera frustum in camera space (camera at the
+    // origin, looking down -z). Five planes are tested: near, left, right, bottom and top. The
+    // frustum is widened by 2% and the near plane pulled in, so a box that is merely close to the
+    // edge is never rejected - only one that lies completely outside a single plane is culled.
+    static bool boxOutsideFrustum(const Mat4& transform,const float* boxMin,const float* boxMax,float tanHalfFov,float aspect,float nearPlane){
+        const float limitX=tanHalfFov*aspect*1.02f,limitY=tanHalfFov*1.02f;
+        const float planes[5][4]={
+            {-1,0,-limitX,0},
+            {1,0,-limitX,0},
+            {0,-1,-limitY,0},
+            {0,1,-limitY,0},
+            {0,0,-1,-nearPlane*0.5f}
+        };
+        for(int plane=0;plane<5;plane++){
+            const float a=planes[plane][0],b=planes[plane][1],c=planes[plane][2],d=planes[plane][3];
+            float best=-1e30f;
+            for(int corner=0;corner<8;corner++){
+                Vec4 p=transform*Vec4{(corner&1)?boxMax[0]:boxMin[0],(corner&2)?boxMax[1]:boxMin[1],(corner&4)?boxMax[2]:boxMin[2],1};
+                const float value=a*p.x+b*p.y+c*p.z+d;
+                if(value>best)best=value;
+            }
+            if(best<0.0f)return true;
+        }
+        return false;
+    }
 
     void drawGpu(GLenum mode,GLint first,GLsizei count,const Mat4& modelView,const Mat4& projection,const Mat4& textureMatrix,bool orthographic,bool darken,float tanHalfFov,float aspect,float minimumDistance){
         const double tEnter=NSDate.timeIntervalSinceReferenceDate;
@@ -1138,6 +1267,9 @@ public:
                 cacheHits++;
             }
         }
+        // Bounding box of the geometry built on a cache miss, for the frustum cull below.
+        float missMin[3]={0,0,0},missMax[3]={0,0,0};
+        bool missBoundsValid=false;
         if(!geometry){
             cacheMisses++;
             const NSTimeInterval packStarted=NSDate.timeIntervalSinceReferenceDate;
@@ -1147,15 +1279,22 @@ public:
             colors.reserve((size_t)count*4);uvs.reserve((size_t)count*2);
             for(int index=0;index<count;index++){
                 CPUVertex value=vertexAt(first+index,vertexAttribute,texCoordAttribute,colorAttribute,normalAttribute);
+                float px=value.position[0],py=value.position[1],pz=value.position[2];
                 if(orthographic){
                     // Same mapping as projectToCamera: GUI pixels -> camera space on a shallow plane.
                     Vec4 clip=projection*Vec4{value.position[0],value.position[1],value.position[2],1};
                     float depth=clampf(clip.z*0.5f+0.5f,0,1);
                     float distance=minimumDistance+depth*0.8f;
-                    positions.insert(positions.end(),{clip.x*distance*tanHalfFov*aspect,clip.y*distance*tanHalfFov,-distance});
-                }else{
-                    positions.insert(positions.end(),{value.position[0],value.position[1],value.position[2]});
+                    px=clip.x*distance*tanHalfFov*aspect;py=clip.y*distance*tanHalfFov;pz=-distance;
                 }
+                if(index==0){
+                    missMin[0]=missMax[0]=px;missMin[1]=missMax[1]=py;missMin[2]=missMax[2]=pz;missBoundsValid=true;
+                }else{
+                    missMin[0]=std::min(missMin[0],px);missMax[0]=std::max(missMax[0],px);
+                    missMin[1]=std::min(missMin[1],py);missMax[1]=std::max(missMax[1],py);
+                    missMin[2]=std::min(missMin[2],pz);missMax[2]=std::max(missMax[2],pz);
+                }
+                positions.insert(positions.end(),{px,py,pz});
                 normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
                 // glColor is the fallback when no colour array is bound, matching the software rasterizer.
                 Vec4 base=colorAttribute.enabled
@@ -1235,8 +1374,19 @@ public:
                 entry.geometry=geometry;entry.material=material;entry.vertexCount=vertexCount;entry.lastFrame=frameStamp;
                 entry.textureVersion=currentTextureVersion;
                 entry.overlay=overlay;
+                if(missBoundsValid){
+                    std::memcpy(entry.boundsMin,missMin,sizeof(entry.boundsMin));
+                    std::memcpy(entry.boundsMax,missMax,sizeof(entry.boundsMax));
+                    entry.boundsValid=true;
+                }
                 geometryCache[key]=entry;
                 cacheStored++;
+            }
+            // Which stream draws still rebuild their geometry: only logged for a handful of frames
+            // so the diagnostic does not drown the console of an auto-world run.
+            if(stageDiagnostics&&(diagnosticFrame<10||diagnosticFrame%60==0)){
+                NSLog(@"MCPE_MISS frame=%llu layer=%ld seq=%ld verts=%ld buffer=%u pointer=%p ortho=%d cacheable=%d",
+                      (unsigned long long)diagnosticFrame,(long)layerCount,(long)drawSequence,(long)vertexCount,vertex.buffer,vertex.pointer,orthographic?1:0,cacheable?1:0);
             }
             scnSeconds+=NSDate.timeIntervalSinceReferenceDate-sceneStarted;
 
@@ -1280,34 +1430,30 @@ public:
             auto iterator=geometryCache.find(key);
             if(iterator!=geometryCache.end())cached=&iterator->second;
         }
+        // Frustum cull: a chunk that lies completely behind the camera or outside the side planes
+        // costs nothing at all - no uniforms, no node update, no SceneKit work. The box comes from
+        // the packed vertices (cache hit: the stored box, cache miss: the local one just computed).
+        if(!orthographic){
+            const float* boxMin=nullptr;const float* boxMax=nullptr;
+            if(cached&&cached->boundsValid){boxMin=cached->boundsMin;boxMax=cached->boundsMax;}
+            else if(missBoundsValid){boxMin=missMin;boxMax=missMax;}
+            if(boxMin&&boxMax&&boxOutsideFrustum(nodeTransform,boxMin,boxMax,tanHalfFov,aspect,cameraNear)){
+                if(cached)cached->lastFrame=frameStamp;
+                culledDraws++;culledVertices+=(uint64_t)vertexCount;
+                return;
+            }
+        }
         // Every draw that carries the modifier needs its arguments bound, including the fog ones:
-        // a declared argument that was never set makes SceneKit reject the shader.
+        // a declared argument that was never set makes SceneKit reject the shader. The first draw
+        // of a geometry binds everything; after that only the values that really changed are set.
         const bool fogUniforms=caps[GL_FOG]&&!orthographic;
         if(caps[GL_LIGHTING]||fogUniforms){
-            const uint64_t signature=caps[GL_LIGHTING]?lightingStateSignature():0ull;
-            // lightSignature starts at ~0ull, so the first draw of a geometry always binds.
-            const bool matrixChanged=!cached||std::memcmp(cached->lightMatrix,modelView.m,sizeof(modelView.m))!=0;
-            if(!cached||cached->lightSignature!=signature){
-                bindLightingUniforms(geometry,modelView);
-                if(cached){
-                    cached->lightSignature=signature;
-                    std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
-                }
-            }else if(matrixChanged&&caps[GL_LIGHTING]){
-                // Only the camera followed by this geometry moved, so one uniform is enough.
-                SCNMatrix4 matrix;
-                std::memcpy(&matrix,modelView.m,sizeof(matrix));
-                [geometry setValue:[NSValue valueWithSCNMatrix4:matrix] forKey:@"mcpModelView"];
-                std::memcpy(cached->lightMatrix,modelView.m,sizeof(modelView.m));
-            }
+            if(cached)syncLightingUniforms(geometry,modelView,cached);
+            else bindLightingUniforms(geometry,modelView);
             const uint64_t fog=fogUniforms?fogSignature():~0ull;
-            if(!cached||cached->fogSignature!=fog){
-                // ~0ull marks "no fog": a draw without GL fog clears the mode once, then costs
-                // nothing. The field starts at 0 so the first draw always binds.
-                if(fogUniforms)bindFogUniforms(geometry);
-                else [geometry setValue:@(0.0f) forKey:@"mcpFogMode"];
-                if(cached)cached->fogSignature=fog;
-            }
+            if(cached)syncFogUniforms(geometry,cached,fog);
+            else if(fogUniforms)bindFogUniforms(geometry);
+            else [geometry setValue:@(0.0f) forKey:@"mcpFogMode"];
         }
         const double tNode=NSDate.timeIntervalSinceReferenceDate;
         uniformSeconds+=tNode-tMiss;
@@ -1709,7 +1855,7 @@ void WatchGLSetDumpEnabled(int enabled){if(g)g->dumpRequested=enabled!=0;}
 void WatchGLSetAlphaTestMode(int mode){if(g)g->alphaTestMode=mode;}
 void WatchGLSetVertexMode(int mode){if(g)g->vertexMode=mode;}
 void WatchGLSetBandMask(int mask){if(g)g->bandMask=mask;}
-void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f materialSeconds=%.3f nodeSeconds=%.3f preSeconds=%.3f missExtraSeconds=%.3f uniformSeconds=%.3f tailSeconds=%.3f",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds,g->materialSeconds,g->nodeSeconds,g->preSeconds,g->missExtraSeconds,g->uniformSeconds,g->tailSeconds);}}
+void WatchGLStage(const char* stage){if(g){g->currentStage=stage?stage:"unknown";if(g->stageDiagnostics)NSLog(@"MCPE_STAGE_SCENE frame=%llu stage=%s drawCalls=%llu layers=%ld orthoDraws=%llu clipped=%llu vertices=%llu drawSeconds=%.3f replaySeconds=%.3f replayCalls=%llu uploadSeconds=%.3f uploadCalls=%llu bufferSeconds=%.3f bufferCalls=%llu cacheHits=%llu cacheMisses=%llu cacheNoBuffer=%llu cacheNoBytes=%llu cacheStored=%llu packSeconds=%.3f packedVertices=%llu scnSeconds=%.3f materialSeconds=%.3f nodeSeconds=%.3f preSeconds=%.3f missExtraSeconds=%.3f uniformSeconds=%.3f tailSeconds=%.3f culledDraws=%llu culledVertices=%llu",(unsigned long long)g->diagnosticFrame,g->currentStage,(unsigned long long)g->drawCalls,(long)g->layerCount,(unsigned long long)g->orthographicDraws,(unsigned long long)g->clippedPrimitives,(unsigned long long)g->emittedVertices,g->drawSeconds,g->replaySeconds,(unsigned long long)g->replayCalls,g->uploadSeconds,(unsigned long long)g->uploadCalls,g->bufferSeconds,(unsigned long long)g->bufferCalls,(unsigned long long)g->cacheHits,(unsigned long long)g->cacheMisses,(unsigned long long)g->cacheNoBuffer,(unsigned long long)g->cacheNoBytes,(unsigned long long)g->cacheStored,g->packSeconds,(unsigned long long)g->packedVertices,g->scnSeconds,g->materialSeconds,g->nodeSeconds,g->preSeconds,g->missExtraSeconds,g->uniformSeconds,g->tailSeconds,(unsigned long long)g->culledDraws,(unsigned long long)g->culledVertices);}}
 void glAlphaFunc(GLenum function,GLfloat reference){if(record([=]{glAlphaFunc(function,reference);}))return;if(g){g->alphaFunc=function;g->alphaRef=reference;}}
 void glBindBuffer(GLenum target,GLuint buffer){if(record([=]{glBindBuffer(target,buffer);}))return;if(g&&target==GL_ARRAY_BUFFER)g->boundBuffer=buffer;}
 void glBindTexture(GLenum target,GLuint texture){if(record([=]{glBindTexture(target,texture);}))return;if(g&&target==GL_TEXTURE_2D)g->boundTexture=texture;}
