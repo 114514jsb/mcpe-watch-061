@@ -283,6 +283,16 @@ public:
 
     SKTexture* makeTexture(int w,int h,const std::vector<uint8_t>& pixels){
         if(w<=0||h<=0||pixels.size()<(size_t)w*h*4)return nil;
+        // EXPERIMENT: 128x128 textures sample as flat white in the 2D band; try an upscaled copy.
+        if(w==128&&h==128){
+            std::vector<uint8_t> wide((size_t)256*256*4);
+            for(int y=0;y<256;y++)for(int x=0;x<256;x++){
+                const uint8_t* s=&pixels[((size_t)(y/2)*128+(x/2))*4];
+                uint8_t* d=&wide[((size_t)y*256+x)*4];
+                d[0]=s[0];d[1]=s[1];d[2]=s[2];d[3]=s[3];
+            }
+            return makeTexture(256,256,wide);
+        }
         NSData* data=[NSData dataWithBytes:pixels.data() length:(NSUInteger)w*h*4];
         CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
         CGDataProviderRef provider=CGDataProviderCreateWithCFData((__bridge CFDataRef)data);
@@ -1361,6 +1371,11 @@ public:
             indices.reserve((size_t)count*3);
             SCNGeometryPrimitiveType primitive=SCNGeometryPrimitiveTypeTriangles;
             bool anyVertex=false;
+            // Normals only reach the GPU for lit draws (entities) - everything else is unlit and
+            // carries its shading in the vertex colour. Attaching a normal source to every chunk
+            // and quad pushed 12 unused bytes per vertex through SceneKit's vertex stage: at
+            // ~110k vertices a frame that is a third of the vertex data on a watch GPU.
+            const bool needNormals=caps[GL_LIGHTING]||(caps[GL_FOG]&&!orthographic&&darken);
             auto emitVertex=[&](const CPUVertex& value,float u,float v){
                 float px=value.position[0],py=value.position[1],pz=value.position[2];
                 if(orthographic){
@@ -1384,7 +1399,7 @@ public:
                     missMin[2]=std::min(missMin[2],pz);missMax[2]=std::max(missMax[2],pz);
                 }
                 positions.insert(positions.end(),{px,py,pz});
-                normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
+                if(needNormals)normals.insert(normals.end(),{value.normal[0],value.normal[1],value.normal[2]});
                 // glColor is the fallback when no colour array is bound, matching the software rasterizer.
                 Vec4 base=colorAttribute.enabled
                     ?Vec4{value.color[0],value.color[1],value.color[2],value.color[3]}
@@ -1518,17 +1533,21 @@ public:
             const NSTimeInterval sceneStarted=NSDate.timeIntervalSinceReferenceDate;
             packSeconds+=sceneStarted-packStarted;
             packedVertices+=(uint64_t)vertexCount;
-            NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
             NSData* colorData=[NSData dataWithBytes:colors.data() length:colors.size()*sizeof(float)];
             NSData* uvData=[NSData dataWithBytes:uvs.data() length:uvs.size()*sizeof(float)];
             SCNGeometrySource* positionSource=geometrySource(positionData,SCNGeometrySourceSemanticVertex,vertexCount,3);
-            SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,vertexCount,3);
             SCNGeometrySource* colorSource=geometrySource(colorData,SCNGeometrySourceSemanticColor,vertexCount,4);
             SCNGeometrySource* uvSource=geometrySource(uvData,SCNGeometrySourceSemanticTexcoord,vertexCount,2);
+            NSMutableArray<SCNGeometrySource*>* sources=[NSMutableArray arrayWithObjects:positionSource,colorSource,uvSource,nil];
+            if(needNormals){
+                NSData* normalData=[NSData dataWithBytes:normals.data() length:normals.size()*sizeof(float)];
+                SCNGeometrySource* normalSource=geometrySource(normalData,SCNGeometrySourceSemanticNormal,vertexCount,3);
+                [sources insertObject:normalSource atIndex:1];
+            }
             NSData* indexData=[NSData dataWithBytes:indices.data() length:indices.size()*sizeof(uint32_t)];
             NSInteger primitiveCount=primitive==SCNGeometryPrimitiveTypeLine?(NSInteger)(indices.size()/2):(primitive==SCNGeometryPrimitiveTypePoint?(NSInteger)indices.size():(NSInteger)(indices.size()/3));
             SCNGeometryElement* element=[SCNGeometryElement geometryElementWithData:indexData primitiveType:primitive primitiveCount:primitiveCount bytesPerIndex:sizeof(uint32_t)];
-            geometry=[SCNGeometry geometryWithSources:@[positionSource,normalSource,colorSource,uvSource] elements:@[element]];
+            geometry=[SCNGeometry geometryWithSources:sources elements:@[element]];
             // SceneKit derives the bounding volume from the vertex data. An artificial +-100000 box
             // made every node intersect the whole frustum, which confused culling and depth sorting.
             material=cachedMaterial(hasTexture,hasTexture?&textureIterator->second:nullptr,orthographic,darken,tiledUvs);
