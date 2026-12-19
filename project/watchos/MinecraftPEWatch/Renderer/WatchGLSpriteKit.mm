@@ -1671,10 +1671,21 @@ public:
                     inkTexels=texInk;}
             }
             if(material&&material.diffuse.contents)contentObject=1;
-            NSLog(@"MCPE_ORTHOLOG frame=%llu order=%ld verts=%ld hasTex=%d textured=%d tex=%u size=%dx%d dirty=%d texObj=%d ink=%d content=%d blend=%ld tiled=%d cutout=%d flags=%u",
+            id contents=(material?material.diffuse.contents:nil);
+            const void* contentsPointer=(__bridge const void*)contents;
+            int isWhite=(contents==(id)whiteTexture)?1:0;
+            int sameTexture=(ts&&contents==(id)ts->texture)?1:0;
+            int isSKTexture=[contents isKindOfClass:[SKTexture class]]?1:0;
+            CGSize textureSize=CGSizeMake(-1,-1);
+            if(isSKTexture)textureSize=[(SKTexture*)contents size];
+            int geometryHasMaterial=(geometry&&geometry.materials.count>0&&geometry.materials.firstObject==material)?1:0;
+            NSLog(@"MCPE_ORTHOLOG frame=%llu order=%ld verts=%ld hasTex=%d tex=%u size=%dx%d ink=%d texObj=%d contents=%p isWhite=%d sameTex=%d isSKT=%d skeSize=%.0fx%.0f blend=%ld mag=%ld min=%ld mip=%ld wrapS=%ld wrapT=%ld geomMat=%d tiled=%d cutout=%d flags=%u",
                 (unsigned long long)diagnosticFrame,(long)(layerCount*100000+drawSequence),(long)vertexCount,hasTexture?1:0,
-                (hasTexture?1:0),boundTexture,texWidth,texHeight,dirty,texObject,inkTexels,contentObject,
-                material?(long)material.blendMode:-1,tiledUvs?1:0,cutout?1:0,key.flags);
+                boundTexture,texWidth,texHeight,inkTexels,texObject,contentsPointer,isWhite,sameTexture,isSKTexture,textureSize.width,textureSize.height,
+                material?(long)material.blendMode:-1,
+                material?(long)material.diffuse.magnificationFilter:-1,material?(long)material.diffuse.minificationFilter:-1,material?(long)material.diffuse.mipFilter:-1,
+                material?(long)material.diffuse.wrapS:-1,material?(long)material.diffuse.wrapT:-1,geometryHasMaterial,
+                tiledUvs?1:0,cutout?1:0,key.flags);
         }
         if(orthographic&&stageDiagnostics&&!orthoLogged){
             orthoLogged=true;
