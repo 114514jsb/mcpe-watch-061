@@ -761,8 +761,18 @@ public:
         auto mix=[&hash](uint64_t value){hash=(hash^value)*1099511628211ull;};
         mix(hasTexture?1:0);mix((uint64_t)boundTexture);mix(texture?(uint64_t)texture->version:0ull);
         mix(orthographic?1:0);mix(darken?1:0);mix(overlay?1:0);mix((uint64_t)tileFactor);
-        mix((uint64_t)(clampf(currentColor.x,0,1)*255));mix((uint64_t)(clampf(currentColor.y,0,1)*255));
-        mix((uint64_t)(clampf(currentColor.z,0,1)*255));mix((uint64_t)(clampf(currentColor.w,0,1)*255));
+        // glColor only decides the colour when no per-vertex colour array is bound (or when the
+        // colour is baked into a multiplier texture). Otherwise the tint arrives in the vertex
+        // colours, and keying the material on the stale glColor made every distinct glColor value
+        // - the GUI sets one before nearly every draw - allocate another SCNMaterial for the same
+        // texture and state. Sharing one material per texture and state keeps SceneKit's material
+        // and texture bindings stable and removes redundant material switches from every frame.
+        const bool colourFromState=!color.enabled||darken||overlay;
+        mix(colourFromState?1:0);
+        if(colourFromState){
+            mix((uint64_t)(clampf(currentColor.x,0,1)*255));mix((uint64_t)(clampf(currentColor.y,0,1)*255));
+            mix((uint64_t)(clampf(currentColor.z,0,1)*255));mix((uint64_t)(clampf(currentColor.w,0,1)*255));
+        }
         mix(caps[GL_BLEND]?1:0);mix((uint64_t)blendSrc);mix((uint64_t)blendDst);
         mix(caps[GL_DEPTH_TEST]?1:0);mix((uint64_t)depthFunc);mix(depthMask?1:0);
         mix(caps[GL_CULL_FACE]?1:0);mix((uint64_t)cullFace);
