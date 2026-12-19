@@ -1662,6 +1662,20 @@ public:
         NSInteger order=layerCount*100000+drawSequence++;
         if(state.order!=order){node.renderingOrder=order;state.order=order;}
         nodeSeconds+=NSDate.timeIntervalSinceReferenceDate;
+        if(orthographic&&(diagnosticFrame==25||diagnosticFrame==60)){
+            const TextureState* ts=(hasTexture?&textureIterator->second:nullptr);
+            int texInk=-1,texWidth=0,texHeight=0,texObject=0,contentObject=0,dirty=0,inkTexels=0;
+            if(ts){texWidth=ts->width;texHeight=ts->height;dirty=ts->dirty?1:0;texObject=ts->texture!=nil?1:0;
+                if(!ts->pixels.empty()){const size_t texels=(size_t)ts->width*(size_t)ts->height;texInk=0;
+                    for(size_t i=0;i<texels;i++){if(ts->pixels[i*4+3])texInk++;}
+                    inkTexels=texInk;}
+            }
+            if(material&&material.diffuse.contents)contentObject=1;
+            NSLog(@"MCPE_ORTHOLOG frame=%llu order=%ld verts=%ld hasTex=%d textured=%d tex=%u size=%dx%d dirty=%d texObj=%d ink=%d content=%d blend=%ld tiled=%d cutout=%d flags=%u",
+                (unsigned long long)diagnosticFrame,(long)(layerCount*100000+drawSequence),(long)vertexCount,hasTexture?1:0,
+                (hasTexture?1:0),boundTexture,texWidth,texHeight,dirty,texObject,inkTexels,contentObject,
+                material?(long)material.blendMode:-1,tiledUvs?1:0,cutout?1:0,key.flags);
+        }
         if(orthographic&&stageDiagnostics&&!orthoLogged){
             orthoLogged=true;
             float minX=1e30f,maxX=-1e30f,minY=1e30f,maxY=-1e30f,minZ=1e30f,maxZ=-1e30f;
